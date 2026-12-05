@@ -62,5 +62,16 @@ class AppTheme {
       foregroundColor: AppColors.accent,
       shape: CircleBorder(),
     ),
+    inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: AppColors.appBar,
+      indicatorColor: AppColors.border, // the pill behind the active tab
+      iconTheme: WidgetStateProperty.resolveWith(
+        (s) => IconThemeData(color: s.contains(WidgetState.selected) ? AppColors.accent : AppColors.text),
+      ),
+      labelTextStyle: const WidgetStatePropertyAll(
+        TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.text),
+      ),
+    ),
   );
 }
