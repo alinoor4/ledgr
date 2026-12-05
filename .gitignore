@@ -49,3 +49,6 @@ app.*.map.json
 
 # Real (un-anonymised) message exports. Never commit these; the repo is public.
 /private/
+
+# Third-party screenshots (their developer's): a local UI reference only, never committed.
+/docs/ui-reference/mymoney-*/

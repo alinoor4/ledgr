@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "pk.edu.comsats.ledgr"
-    compileSdk = flutter.compileSdkVersion
+    compileSdkVersion("android-37.0") // permission_handler_android needs 37; Flutter's default is 36. Platform 37 is named "37.0", so the int 37 doesn't find it.
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

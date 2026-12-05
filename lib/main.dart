@@ -1,16 +1,20 @@
 import 'package:flutter/material.dart';
 
-void main() {
-  runApp(const MainApp());
-}
+import 'screens/sms_spike.dart';
+import 'theme/app_theme.dart';
 
-class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+void main() => runApp(const LedgrApp());
+
+class LedgrApp extends StatelessWidget {
+  const LedgrApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
-      home: Scaffold(body: Center(child: Text('Hello World!'))),
+    return MaterialApp(
+      title: 'LEDGR',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.dark,
+      home: const SmsSpikeScreen(), // M0 only: M1 puts the lock gate and the five tabs here
     );
   }
 }

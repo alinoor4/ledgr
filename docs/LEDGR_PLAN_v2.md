@@ -4,7 +4,7 @@
 
 **Team:** FA24-BCS-013 and FA24-BCS-023 · CSC303, COMSATS Wah
 **Stack:** Flutter (Android only), a little Kotlin, drift + SQLCipher. **Cost:** $0.
-**Toolchain (checked Nov 25, 2026):** Flutter 3.47.3 stable, Dart 3.13.3, Android build-tools 37. Use the same Flutter version on both laptops.
+**Toolchain (checked Nov 25, 2026):** Flutter 3.47.3 stable, Dart 3.13.3, Android build-tools 37, and SDK platform 37 (`permission_handler` needs it; the platform is named `android-37.0`, so `android/app/build.gradle.kts` says `compileSdkVersion("android-37.0")`, and Gradle downloads it on the first build). Use the same Flutter version on both laptops.
 **Replaces** [LEDGR_RECOMMENDED_IMPLEMENTATION_PLAN.md](LEDGR_RECOMMENDED_IMPLEMENTATION_PLAN.md) (v1, kept next to this file for reference). Same product with about half the moving parts, built so there is a working demo at the end of every milestone.
 
 ---
@@ -90,6 +90,7 @@ test/parser_test.dart   checks every corpus case, prints parse rate per provider
 | `categories` | id, name, icon, excludeFromTotals | Food, Transport, Bills, Shopping, Mobile, Transfers (excluded), Income, Other |
 | `transactions` | id, walletId, direction (debit/credit), amountMinor, counterparty?, categoryId?, occurredAt, source (sms/notif/email/screen/manual), sourceRef?, rawText?, note? | Unique `(source, sourceRef)` |
 | `review_items` | id, source, sourceRef, sender, body, receivedAt | Unique `(source, sourceRef)`; removed when added or ignored |
+| `senders` | address (key), walletId? | The user's answer to the first-time prompt (M2). A null `walletId` means Ignore: never ask about that sender again |
 | `merchant_categories` | merchant (key, lowercase), categoryId | Written by "Always use this category" |
 | `budgets` | categoryId (key), monthlyLimitMinor | Same limit every month |
 | `settings` | key, value | e.g. `smsCursor` |
@@ -105,11 +106,11 @@ test/parser_test.dart   checks every corpus case, prints parse rate per provider
 
 These decide whether the plan works on your phones. Check them before building anything else.
 
-- [ ] `READ_SMS` can be granted on **both** phones when installed with `flutter run` or `adb install`. An APK sent over WhatsApp or opened from a file manager may be blocked by Android's "restricted settings" or Play Protect, so always install over USB.
-- [ ] The exact sender `address` each provider's SMS has in the inbox (a shortcode or a name). Copy it from the spike's output; the shortcodes in v1 were never confirmed.
-- [ ] What SadaPay and NayaPay actually send you (SMS, notifications, email), and their package names: `adb shell pm list packages | findstr /i "sada naya"`.
-- [ ] drift + SQLCipher: follow drift's current encryption docs rather than v1's Appendix F. The `sqlite3` package's native setup changed in 2025 (build hooks).
-- [ ] `local_auth` needs `MainActivity` to extend `FlutterFragmentActivity` (Appendix A already does).
+- [ ] `READ_SMS` can be granted on **both** phones when installed with `flutter run` or `adb install`. An APK sent over WhatsApp or opened from a file manager may be blocked by Android's "restricted settings" or Play Protect, so always install over USB. Dec 5: granted on the first phone (Android 11, `adb install`); the second is still to do.
+- [ ] The exact sender `address` each provider's SMS has in the inbox (a shortcode or a name). Copy it from the spike's output; the shortcodes in v1 were never confirmed. Dec 5, first phone: JazzCash sends as `JazzCash`; Mashreq NEO sends as `8025` (exported) and Meezan Bank as `8079` (reported, not exported yet). `Jazz` and `JAZZ OFFER` (exact case, one space) look like network promos: keep them as `ignore` cases. Not recorded yet: Easypaisa, SadaPay/NayaPay, and the second phone. The team's spreadsheet of bank sender IDs (`Pakistan_Banks_Only_Inbound_SMS_Senders.xlsx`, 37 entries, not committed, not checked against any inbox) lists Easypaisa as `3737`, JazzCash as `8558`, Mashreq NEO as `Mashreq` and Meezan as `MBL`; but this phone's messages come from `JazzCash`, `8025` and `8079`, so the sheet matches none of the three. It gives hints only: a sender goes into the allow-list after it has been seen in an inbox, or after the user approves it at the first-time prompt (M2).
+- [ ] What SadaPay and NayaPay actually send you (SMS, notifications, email), and their package names: `adb shell pm list packages | findstr /i "sada naya"`. Dec 5, first phone: NayaPay is `com.nayapay.app`; SadaPay isn't installed there (check the second phone). What each one sends is still unchecked.
+- [x] drift + SQLCipher: follow drift's current encryption docs rather than v1's Appendix F. The `sqlite3` package's native setup changed in 2025 (build hooks). Checked Dec 5 against `sqlite3` 3.9.2, `drift` 2.35.4 and `drift_flutter` 0.3.1: add `hooks: user_defines: sqlite3: source: sqlcipher` to `pubspec.yaml`, and the build downloads a prebuilt, sha256-checked SQLCipher library from GitHub releases (Android: armv7a, aarch64, x86, x64). Per the docs that needs no NDK or cmake, but the first build needs internet. Set the key in `driftDatabase(native: DriftNativeOptions(setup: (db) => db.execute("PRAGMA key = '…'")))`. If the library isn't SQLCipher, `PRAGMA key` is silently ignored, so also assert that `PRAGMA cipher_version` returns a row. Don't add `sqlcipher_flutter_libs` or `sqlite3_flutter_libs`: both are empty stubs now. SQLCipher has its own licence and links OpenSSL on Android: credit both in the report. Still to prove on a phone in M1: the DB file's first 16 bytes are not `SQLite format 3\0`.
+- [x] `local_auth` needs `MainActivity` to extend `FlutterFragmentActivity` (done in M0, from Appendix A).
 
 ---
 
@@ -133,15 +134,25 @@ Dates assume you start Nov 26. If your deadline comes first, stop after M3: it i
 
 ### M0: Spike + corpus (days 1–2)
 - Done Nov 25: Flutter project created (`flutter create --platforms=android --org pk.edu.comsats --empty`) and pushed to [github.com/alinoor4/ledgr](https://github.com/alinoor4/ledgr). The repo is **public**, so only anonymised messages may ever be committed. Keep raw exports in `private/`, which git ignores.
-- Bring in the Assignment-2 theme (`app_colors.dart`, `app_theme.dart` → `lib/theme/`) and dashboard (→ `lib/screens/`).
-- **A:** add `readSms` (Appendix A), `READ_SMS` in the manifest, and a throwaway screen listing what it returns. Run it on both phones.
-- **B:** write `test/corpus.dart`: 20+ real messages per SMS provider, anonymised (names, phone and account numbers, transaction IDs replaced; wording and layout untouched). Cover what you actually receive: sent, received, bill, top-up, ATM, failed, reversal, fee, plus OTPs and promos that must be ignored.
+- Done: the Assignment-2 theme is in `lib/theme/`. The dashboard's source code is lost (the PDF has a placeholder where it should be), but the PDF kept its screenshots, saved in `docs/ui-reference/assignment2-dashboard/`. M1 builds the dashboard once, on live data, from those, instead of re-creating a static copy now that M1 would throw away. `docs/ui-reference/README.md` also covers the MyMoney apps the other screens start from: a base, not an exact copy, with our own icons and wording.
+- **A:** done: `readSms` (Appendix A), `READ_SMS` in the manifest, and the throwaway spike screen `lib/screens/sms_spike.dart`. The debug APK builds (Dec 5: `aapt2` shows `READ_SMS`, plus `INTERNET`, which Flutter adds to debug builds only), and on Dec 5 it ran on the first phone (SMS granted, four senders exported). The second phone is still to do (steps below).
+- **B:** write `test/corpus.dart` (the case format is in the file): 20+ real messages per SMS provider, anonymised (names, phone and account numbers, transaction IDs replaced; wording and layout untouched). Cover what you actually receive: sent, received, bill, top-up, ATM, failed, reversal, fee, plus OTPs and promos that must be ignored.
 - **Both:** turn on Notification history (Settings → Notifications, Android 11+) and screenshot SadaPay/NayaPay notifications as they arrive. M4 needs about 20.
+
+Running the spike, on each phone:
+1. Connect the phone over USB (USB debugging on) and run `flutter run`. Allow SMS when asked: that is the first check in Section 4.
+2. The first screen lists every sender address in the inbox with its message count. Write each wallet's exact address into Section 4.
+3. Tap a wallet's address to see its messages, newest first. Check that a long message shows in full (multipart SMS arrive joined).
+4. On each wallet's screen, tap the save icon. Then, from the repo folder, copy the files to the laptop and delete them from the phone (`adb pull` needs `private/` to exist already):
+   `mkdir private`
+   `adb pull /sdcard/Android/data/pk.edu.comsats.ledgr/files private/<your-name>`
+   `adb shell rm -r /sdcard/Android/data/pk.edu.comsats.ledgr/files`
+5. Copy messages from `private/` into `test/corpus.dart`, anonymising each one as you go.
 
 ### M1: Manual ledger (days 3–6)
 - drift schema (Section 3), opened with SQLCipher; random 256-bit key in `flutter_secure_storage`. Check that the DB file's first 16 bytes are not `SQLite format 3\0`. If SQLCipher takes more than a day, ship plain SQLite for now (Android already encrypts app storage on disk), fix the dashboard copy, and return to it after M3.
 - Lock gate: `local_auth` on launch, and on resume after 60 s in the background.
-- The five tabs from Assignment 2 (Dashboard, Analytics, Budgets, Wallets, Sync) on live data through `StreamBuilder`, with an empty state on every list.
+- The five tabs from Assignment 2 (Dashboard, Analytics, Budgets, Wallets, Sync) on live data through `StreamBuilder`, with an empty state on every list. The look of every screen is in `docs/ui-reference/` (the README maps each one to its plan screen); the Dashboard's source code is lost.
 - Add, edit and delete a transaction (amount, wallet, direction, category, date, note). Seed the categories and a Cash wallet.
 
 ### M2: SMS channel, done properly (days 7–12)
@@ -152,9 +163,13 @@ Dates assume you start Nov 26. If your deadline comes first, stop after M3: it i
 - Review queue in the Sync tab: unmatched messages that mention an amount. Tap one to open the add form prefilled with the amount found, or Ignore it. "Retry all" re-parses the queue after you fix a template.
 - "Paste a message" box: runs every provider's templates on the pasted text and opens a prefilled add form. It lets you test the parser on the phone, and handles emailed receipts until M5.
 - Categoriser: merchant map first, then seeded keywords (foodpanda → Food, careem/indrive/bykea → Transport, k-electric/sngpl/ptcl → Bills, daraz → Shopping), else Other. Changing a category offers "Always for <merchant>".
-- Permission screen, one plain paragraph: LEDGR reads only SMS from these senders, and the filter runs inside Android's own query, so other messages never reach the app.
+- First-time sender prompt: the first time a sender LEDGR doesn't know sends a message about a transfer, ask `"<sender> sent a message about a transfer. Track it?"`. **Track** asks which wallet it belongs to and imports that sender's last 6 months (so the message that triggered the prompt isn't lost); **Ignore** imports nothing. The answer is saved in `senders`, and that sender is never asked about again. Senders found together share one prompt, which can't be dismissed unanswered. A friend's number that texts about money prompts too; Ignore sticks.
+- Finding those senders is a second Kotlin method, `newSenders(known)`, which replaces the spike's `smsSenders`. Over the last 6 months it asks Android for senders not in `known` (the providers' senders plus everything in `senders`) whose text mentions an amount and a transfer word (`Rs` or `PKR`, plus transferred, received, sent, debited or credited). The `WHERE` clause does the matching inside Android's own query and only `address` is returned, so the text never reaches the app; the prompt can show the sender ID only. **VERIFY** on the phone that the SMS provider accepts `body LIKE` in the selection.
+- Permission screen, one plain paragraph: LEDGR reads the text only of SMS from senders you've approved, and the filter runs inside Android's own query. For any other sender it learns only the ID, and only when a message mentions a transfer, so it can ask you first.
+- Delete the M0 spike: `lib/screens/sms_spike.dart` and the `smsSenders` and `dumpSms` methods in `MainActivity.kt`. They read every sender address, which breaks the claim above.
 
 ### M3: Analytics, budgets, export, hardening (days 13–16)
+- Layouts for Analytics, Budgets and Wallets: `docs/ui-reference/README.md`.
 - Analytics: month picker; spend by category as horizontal bars; spend vs income for the last 6 months. Transfers are excluded from totals. Built-in widgets are enough (`LinearProgressIndicator`, sized `Container`s); add `fl_chart` only if you want the Assignment-2 chart look.
 - Budgets: monthly limit per category, a progress bar, and a warning colour at 80% and 100%.
 - Wallets: quoted balance with "as of"; tap for that wallet's transactions.
@@ -186,6 +201,7 @@ Dates assume you start Nov 26. If your deadline comes first, stop after M3: it i
 - `parser_test.dart` over the corpus: the test that matters, and the headline number in your report.
 - Small unit tests: `parseMinor`, the categoriser, and `sync()` importing the same SMS twice → one row (in-memory drift).
 - Emulator: `adb emu sms send 8558 "<message>"` injects a test SMS (**VERIFY** whether named senders work). Use it to test and rehearse without spending money.
+- First-time prompt, no money needed: from the second phone, text the first one `Rs 500 transferred`. The prompt shows that number once. After Track the text lands in the Review queue; after Ignore, a second text doesn't prompt.
 - Release APK permissions: `aapt2 dump permissions build/app/outputs/flutter-apk/app-release.apk` (`aapt2` is in `Android/Sdk/build-tools/37.0.0/`). Until M5b, `INTERNET` must not appear. This output is your privacy proof.
 - On both phones at each milestone: grant the permission, force-stop and reboot then sync, check the lock.
 
