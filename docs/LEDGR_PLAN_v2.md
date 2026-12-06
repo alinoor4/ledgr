@@ -76,7 +76,7 @@ lib/money.dart          parseMinor, formatMinor (Appendix B)
 lib/parser.dart         providers, templates, parse() (Appendix C)
 lib/categorise.dart     merchant map, then keywords
 lib/sync.dart           read each channel → parse → write
-lib/screens/            records, edit, analysis, budgets, wallets, categories, sync (holds the review queue), lock  (M3 gets there from dashboard, transactions and analytics)
+lib/screens/            records, edit, analysis, budgets, wallets, categories, sync (holds the review queue), lock, preferences  (M3 gets there from dashboard, transactions and analytics)
 lib/theme/              app_colors.dart, app_theme.dart (from Assignment 2)
 test/corpus.dart        anonymised messages with expected results
 test/parser_test.dart   checks every corpus case, prints parse rate per provider
@@ -152,7 +152,7 @@ Running the spike, on each phone:
 
 ### M1: Manual ledger (days 3–6)
 - drift schema (Section 3), opened with SQLCipher; random 256-bit key in `flutter_secure_storage`. Check that the DB file's first 16 bytes are not `SQLite format 3\0`. If SQLCipher takes more than a day, ship plain SQLite for now (Android already encrypts app storage on disk), fix the dashboard copy, and return to it after M3.
-- Lock gate: `local_auth` on launch, and on resume after 60 s in the background.
+- Lock gate: `local_auth` on launch, and on resume after 60 s in the background. **Optional, and off until the user turns it on (decided Dec 6, built on `m4-notifications`):** a "Lock LEDGR" switch on a Preferences screen (first item in the side drawer) writes `lockOn` to the `settings` table, so there is no schema change. The gate waits for that setting before it shows anything; off, it never asks the phone; on, it locks at launch and after 60 s away, and the app bar's "Lock now" button appears. Switching it on from Preferences does not lock at once, and a setting that can't be read counts as on. With no screen lock on the phone, the lock still lets the user in (a snackbar says so). The cost of off-by-default, for the report: anyone who has the unlocked phone and taps LEDGR sees the ledger.
 - The five tabs from Assignment 2 (Dashboard, Analytics, Budgets, Wallets, Sync) on live data through `StreamBuilder`, with an empty state on every list. (Dec 5, decided for M2: Sync leaves the bottom bar for a side drawer, and pulling down on any tab runs the sync, so the bar keeps four tabs. Dec 6, decided for M3: the tabs follow MyMoney instead, Records · Analysis · Budgets · Wallets · Categories.) The look of every screen is in `docs/ui-reference/` (the README maps each one to its plan screen); the Dashboard's source code is lost.
 - Add, edit and delete a transaction (amount, wallet, direction, category, date, note). Seed the categories and a Cash wallet.
 

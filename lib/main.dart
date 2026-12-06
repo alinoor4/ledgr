@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'db.dart';
 import 'export.dart';
 import 'screens/about.dart';
 import 'screens/analysis.dart';
@@ -7,6 +8,7 @@ import 'screens/budgets.dart';
 import 'screens/categories.dart';
 import 'screens/edit.dart';
 import 'screens/lock.dart';
+import 'screens/preferences.dart';
 import 'screens/records.dart';
 import 'screens/sync.dart';
 import 'screens/wallets.dart';
@@ -40,6 +42,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   int _tab = 0;
+  final _lockOn = db.watchLockOn(); // opened once: a new stream on every rebuild would restart the StreamBuilder
 
   @override
   void initState() {
@@ -71,7 +74,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     appBar: AppBar(
       title: Text('LEDGR', style: AppTheme.heading.copyWith(letterSpacing: 2)),
       actions: [
-        IconButton(onPressed: () => LockGate.lock(context), icon: const Icon(Icons.lock_outline), tooltip: 'Lock now'),
+        StreamBuilder<bool>(
+          stream: _lockOn,
+          initialData: false, // no lock button until the setting says there is a lock
+          builder: (context, on) => on.data == true
+              ? IconButton(
+                  onPressed: () => LockGate.lock(context),
+                  icon: const Icon(Icons.lock_outline),
+                  tooltip: 'Lock now',
+                )
+              : const SizedBox.shrink(),
+        ),
       ],
     ),
     drawer: Drawer(
@@ -82,6 +95,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
               child: Text('LEDGR', style: AppTheme.heading.copyWith(letterSpacing: 2)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings_outlined),
+              title: const Text('Preferences'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const PreferencesScreen()));
+              },
             ),
             ListTile(
               leading: const Icon(Icons.sync),

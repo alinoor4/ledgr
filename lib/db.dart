@@ -85,6 +85,8 @@ class Settings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+const _lockKey = 'lockOn'; // '1' or '0'; the SMS cursor's key is in sync.dart
+
 /// The user's answer to the first-time sender prompt (M2). A null walletId means Ignore.
 class Senders extends Table {
   TextColumn get address => text()();
@@ -227,6 +229,13 @@ class AppDatabase extends _$AppDatabase {
       );
 
   Stream<List<ReviewItem>> watchReview() => select(reviewItems).watch();
+
+  /// Whether the app lock is on: off until the user turns it on in Preferences (no row means off).
+  Stream<bool> watchLockOn() =>
+      (select(settings)..where((s) => s.key.equals(_lockKey))).watchSingleOrNull().map((s) => s?.value == '1');
+
+  Future<void> setLockOn(bool on) =>
+      into(settings).insertOnConflictUpdate(SettingsCompanion.insert(key: _lockKey, value: on ? '1' : '0'));
 
   /// Sets the monthly limit of a category, or replaces it.
   Future<void> setBudget(int categoryId, int limitMinor) => into(
