@@ -138,6 +138,14 @@ final providers = [
     [],
     channel: 'notif',
   ),
+  // The JazzCash app's notifications. The SMS provider's key, so both channels fill one JazzCash wallet; no
+  // template yet, as above. com.jazz.jazzworld is the network's own app (bundles, balance), not the wallet.
+  Provider('jazzcash', 'JazzCash', ['com.techlogix.mobilinkcustomer'], [], channel: 'notif'),
+  // The banks' own apps, from the phone's package list: unconfirmed until one of their notifications arrives. Their
+  // SMS providers' keys and names, so a bank's wallet is one wallet and importMessages can check a notification
+  // against the text that reports the same payment.
+  Provider('meezan', 'Meezan', ['com.ofss.tx.meezan'], [], channel: 'notif'),
+  Provider('mashreq', 'Mashreq NEO', ['com.mashreq.pakistan'], [], channel: 'notif'),
 ];
 
 /// Senders LEDGR never tracks: network promos and SIM-balance notices, and `7220`, a bank the user
@@ -178,3 +186,6 @@ int? findTotal(String body) {
 
 /// Whether an unmatched message is worth a look in the review queue.
 bool mentionsAmount(String body) => _rupees.hasMatch(body) || _foreign.hasMatch(body);
+
+/// Whether an unparsed message reads as money coming in (the form it fills defaults to an expense).
+bool looksLikeCredit(String text) => RegExp(r'received|credited', caseSensitive: false).hasMatch(text);

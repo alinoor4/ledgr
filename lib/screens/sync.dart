@@ -238,7 +238,7 @@ class SyncScreen extends StatelessWidget {
   }
 }
 
-/// Where the NayaPay channel stands. Only the user can switch notification access on, on Android's own
+/// Where the notification channel (the NayaPay, JazzCash, Meezan and Mashreq NEO apps) stands. Only the user can switch notification access on, on Android's own
 /// page; this tile opens it and looks again when the user comes back.
 class _NotifAccess extends StatefulWidget {
   const _NotifAccess();
@@ -280,8 +280,9 @@ class _NotifAccessState extends State<_NotifAccess> with WidgetsBindingObserver 
     leading: const Icon(Icons.notifications_outlined),
     title: Text('Notification access: ${_on ? 'on' : 'off'}'),
     subtitle: const Text(
-      'NayaPay payments arrive as notifications. Android warns that this access covers every app\'s; '
-      'LEDGR keeps only NayaPay\'s and drops the rest before reading them.',
+      'Payments from the NayaPay, JazzCash, Meezan and Mashreq NEO apps arrive as notifications, and a text message '
+      'that reports the same payment is normally counted once. Android warns that this access covers every app\'s; LEDGR '
+      'keeps only those four apps\' and drops the rest before reading them.',
       style: mutedStyle,
     ),
     trailing: TextButton(onPressed: openNotifAccess, child: Text(_on ? 'MANAGE' : 'TURN ON')),
@@ -309,7 +310,7 @@ class _ReviewTile extends StatelessWidget {
             builder: (_) => EditScreen(
               draft: Draft(
                 amountMinor: findAmount(item.body),
-                debit: !_looksLikeCredit(item.body),
+                debit: !looksLikeCredit(item.body),
                 walletId: walletId,
                 at: item.receivedAt,
                 rawText: item.body,
@@ -351,8 +352,6 @@ Future<int?> _walletFor(String sender) async {
   return (await (db.select(db.senders)..where((s) => s.address.equals(sender))).getSingleOrNull())?.walletId;
 }
 
-bool _looksLikeCredit(String text) => RegExp(r'received|credited', caseSensitive: false).hasMatch(text);
-
 /// What a pasted or shared [text] makes of an add form, or [say], why it can't be one. Every provider's
 /// templates read it first (a pasted SMS), then the amount found in it. [receipt] is for text shared
 /// from an email: it takes the receipt's total rather than its first amount, is an expense unless it
@@ -379,7 +378,7 @@ Future<({Draft? draft, String? say})> readText(String text, {String? subject, bo
   }
   final amount = receipt ? findTotal(text) : findAmount(text);
   if (amount == null) return (draft: null, say: 'No amount found in that text.');
-  final credit = receipt ? RegExp(r'credited|refund', caseSensitive: false).hasMatch(text) : _looksLikeCredit(text);
+  final credit = receipt ? RegExp(r'credited|refund', caseSensitive: false).hasMatch(text) : looksLikeCredit(text);
   final draft = Draft(amountMinor: amount, debit: !credit, at: DateTime.now(), rawText: keep, note: subject);
   return (draft: draft, say: null);
 }

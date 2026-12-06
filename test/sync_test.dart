@@ -1,4 +1,6 @@
 // Import and sync on the laptop: in-memory drift, and a mock of the Kotlin channel for syncSms.
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +21,10 @@ Sms _sms(int id, String sender, String body, [DateTime? at]) {
   final d = at ?? _noon;
   return Sms('$id:${d.millisecondsSinceEpoch}', sender, body, d);
 }
+
+/// A notification from the app [package], as the drain hands it over.
+Sms _push(String package, int id, String body, DateTime at) =>
+    Sms('k$id|$package:${at.millisecondsSinceEpoch}', package, body, at, source: 'notif');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -128,6 +134,133 @@ void main() {
     expect((await d.select(d.reviewItems).get()).single.sourceRef, '2:2');
   });
 
+  group('a text and a notification about the same payment', () {
+    const sent =
+        'PKR 750.00 sent to Z.ABBAS PK12DEMOxx345 as RAAST payment from your AC# xxx4821 of DEMO SC.2 LHR on 04-Nov-2026 at 14:07 TID:481203.';
+    const meezan = 'com.ofss.tx.meezan';
+    final t = DateTime(2026, 11, 4, 14, 7);
+    DateTime at(int minutes) => t.add(Duration(minutes: minutes));
+
+    test('a notification for a payment its text already reported adds nothing', () async {
+      await importMessages(d, [_sms(1, '8079', sent, t)]);
+      final r = await importMessages(d, [_push(meezan, 1, 'PKR 750.00 sent to Z.ABBAS', at(-1))]);
+      expect((r.added, r.review, r.confirmed), (0, 0, 1));
+      expect(await d.select(d.transactions).get(), hasLength(1));
+      expect(await d.select(d.reviewItems).get(), isEmpty);
+      expect((await d.select(d.wallets).get()).where((w) => w.provider == 'meezan'), hasLength(1));
+    });
+
+    test('a text that arrives after its notification takes the notification\'s place', () async {
+      expect((await importMessages(d, [_push(meezan, 1, 'PKR 750.00 sent to Z.ABBAS', t)])).review, 1);
+      final r = await importMessages(d, [_sms(1, '8079', sent, at(2))]);
+      expect((r.added, r.confirmed), (1, 1));
+      expect(await d.select(d.reviewItems).get(), isEmpty);
+      expect(await d.select(d.transactions).get(), hasLength(1));
+    });
+
+    test('another amount, direction, wallet or time is another payment', () async {
+      await importMessages(d, [_sms(1, '8079', sent, t)]);
+      final r = await importMessages(d, [
+        _push(meezan, 1, 'PKR 751.00 sent to Z.ABBAS', t),
+        _push(meezan, 2, 'PKR 750.00 received from Z.ABBAS', t),
+        _push(meezan, 3, 'PKR 750.00 sent to Z.ABBAS', at(11)),
+        _push('com.mashreq.pakistan', 4, 'PKR 750.00 sent to Z.ABBAS', t),
+      ]);
+      expect((r.review, r.confirmed), (4, 0));
+    });
+
+    test('a text retires one notification, so two identical payments stay two', () async {
+      await importMessages(d, [
+        _push(meezan, 1, 'PKR 750.00 sent to Z.ABBAS', t),
+        _push(meezan, 2, 'PKR 750.00 sent to Z.ABBAS', at(1)),
+      ]);
+      await importMessages(d, [_sms(1, '8079', sent, t)]);
+      expect(await d.select(d.reviewItems).get(), hasLength(1));
+      await importMessages(d, [_sms(2, '8079', sent.replaceFirst('481203', '481204'), at(1))]);
+      expect(await d.select(d.reviewItems).get(), isEmpty);
+      expect(await d.select(d.transactions).get(), hasLength(2));
+    });
+
+    test('a text and a notification that both wait in review are kept once, whichever came first', () async {
+      const jazz = 'com.techlogix.mobilinkcustomer';
+      await importMessages(d, [
+        _sms(1, 'JazzCash', 'Rs 100 sent to a friend', t),
+        _push(jazz, 1, 'Rs 100 sent to a friend', t),
+      ]);
+      expect((await d.select(d.reviewItems).get()).map((i) => i.source), ['sms']);
+
+      await d.delete(d.reviewItems).go();
+      await importMessages(d, [
+        _push(jazz, 2, 'Rs 100 sent to a friend', t),
+        _sms(2, 'JazzCash', 'Rs 100 sent to a friend', t),
+      ]);
+      expect((await d.select(d.reviewItems).get()).map((i) => i.source), ['sms']);
+    });
+
+    test('Retry all keeps the pair as one, whichever order the items come back in', () async {
+      Future<void> queue(String source, String ref, String sender, DateTime at) => d
+          .into(d.reviewItems)
+          .insert(
+            ReviewItemsCompanion.insert(
+              source: source,
+              sourceRef: ref,
+              sender: sender,
+              body: 'PKR 750.00 sent to Z.ABBAS',
+              receivedAt: at,
+            ),
+          );
+      for (final notifFirst in [true, false]) {
+        await d.delete(d.reviewItems).go();
+        // Retry all takes the items out first and puts them back in id order, so the first to come back finds no twin.
+        final items = [() => queue('notif', 'k1', meezan, t), () => queue('sms', '1:1', '8079', t)];
+        for (final add in notifFirst ? items : items.reversed) {
+          await add();
+        }
+        final r = await retryReview(d);
+        expect(r.confirmed, 1, reason: 'notification first: $notifFirst');
+        expect((await d.select(d.reviewItems).get()).map((i) => i.source), [
+          'sms',
+        ], reason: 'notification first: $notifFirst');
+      }
+    });
+
+    test('the listener drops a one-time code, and keeps a payment that only mentions OTP', () {
+      final kotlin = File('android/app/src/main/kotlin/pk/edu/comsats/ledgr/NotifListener.kt').readAsStringSync();
+      final code = RegExp(
+        RegExp(r'ONE_TIME_CODE = Regex\("""(.+?)"""').firstMatch(kotlin)!.group(1)!,
+        caseSensitive: false,
+      );
+      for (final s in [
+        'Your OTP is 482913. Do not share it.',
+        'OTP: 4829',
+        '482913 is your one-time password',
+        'The OTP is 123456 for PKR 5,000 at Daraz',
+        'Your Visa transaction OTP is 123456 for PKR 750',
+        'Your verification code: 4829',
+      ]) {
+        expect(code.hasMatch(s), isTrue, reason: 'should drop: $s');
+      }
+      for (final s in [
+        'Rs 1500 sent to A. Never share your OTP or MPIN with anyone.',
+        'Never share your OTP with anyone. Rs 1500 sent to A',
+        'One-time charge of Rs 500 on your card',
+        'Payment of Rs 2,500 received. OTP is never asked by us.',
+        'Your balance is 15000. Never share your OTP.',
+      ]) {
+        expect(code.hasMatch(s), isFalse, reason: 'should keep: $s');
+      }
+    });
+
+    test('every notification provider\'s package is on the Kotlin listener\'s allow-list', () {
+      final kotlin = File('android/app/src/main/kotlin/pk/edu/comsats/ledgr/NotifListener.kt').readAsStringSync();
+      for (final p in providers.where((p) => p.channel == 'notif')) {
+        for (final package in p.senders) {
+          expect(kotlin, contains('"$package"'), reason: '$package would never reach the queue');
+        }
+      }
+    });
+  });
+
   test('summary says what happened', () {
     expect(Imported().summary, 'Nothing new');
     expect(
@@ -138,6 +271,7 @@ void main() {
       '2 new · 1 to review',
     );
     expect((Imported()..review = 3).summary, '3 to review');
+    expect((Imported()..confirmed = 2).summary, '2 cross-checked');
   });
 
   group('syncSms, with the Kotlin side mocked', () {
@@ -236,9 +370,15 @@ void main() {
 
       expect((await sync()).review, 1);
       final item = (await d.select(d.reviewItems).get()).single;
-      expect((item.source, item.sender, item.body), ('notif', 'com.nayapay.app', 'Payment sent\nRs 500 sent to a friend'));
+      expect(
+        (item.source, item.sender, item.body),
+        ('notif', 'com.nayapay.app', 'Payment sent\nRs 500 sent to a friend'),
+      );
       expect((calls.lastWhere((c) => c.method == 'ackNotifs').arguments as Map)['count'], 2);
-      expect((calls.firstWhere((c) => c.method == 'readSms').arguments as Map)['senders'], isNot(contains('com.nayapay.app')));
+      expect(
+        (calls.firstWhere((c) => c.method == 'readSms').arguments as Map)['senders'],
+        isNot(contains('com.nayapay.app')),
+      );
       expect((await d.select(d.wallets).get()).map((w) => w.name), contains('NayaPay'));
 
       // The ack never reached Android (a crash): the same lines come back and add nothing.
@@ -249,6 +389,31 @@ void main() {
       await retryReview(d);
       expect((await d.select(d.reviewItems).get()).single.source, 'notif');
     });
+
+    test(
+      'a JazzCash app notification fills the same wallet as a JazzCash SMS, and its package is never read as SMS',
+      () async {
+        kotlin = (call) => call.method == 'readNotifs'
+            ? [
+                {
+                  'package': 'com.techlogix.mobilinkcustomer',
+                  'key': '0|com.techlogix.mobilinkcustomer|3|null|10202',
+                  'time': 1700000000000,
+                  'title': 'Money sent',
+                  'text': 'Rs 250 sent to a friend',
+                },
+              ]
+            : <Object?>[];
+        await syncSms(d, askHistory: () async => false, askSenders: noPrompt);
+        // An SMS from the same wallet that no template reads either: it joins the wallet the notification made.
+        await importMessages(d, [Sms('9:1700000000000', 'JazzCash', 'Rs 100 sent to a friend', DateTime(2026))]);
+
+        expect((await d.select(d.wallets).get()).where((w) => w.name == 'JazzCash'), hasLength(1));
+        expect((await d.select(d.reviewItems).get()).map((i) => i.source), unorderedEquals(['notif', 'sms']));
+        final read = calls.firstWhere((c) => c.method == 'readSms').arguments as Map;
+        expect(read['senders'], ['8025', '8079', 'JazzCash']);
+      },
+    );
 
     test('overlapping calls share one run', () async {
       final a = syncSms(d, askHistory: () async => false, askSenders: noPrompt);

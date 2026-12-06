@@ -31,9 +31,11 @@ class AboutScreen extends StatelessWidget {
           'It fills in the add form, and nothing is saved until you press Save.',
         ),
         _para(
-          'Notifications from NayaPay, only if you turn on notification access for LEDGR. Android words that '
-          'as access to every app\'s notifications, and LEDGR is handed all of them, but it checks which app '
-          'posted each one first and reads nothing from any app except NayaPay.',
+          'Notifications from the NayaPay, JazzCash, Meezan and Mashreq NEO apps, only if you turn on notification '
+          'access for LEDGR. Android words that as access to every app\'s notifications, and LEDGR is handed all of '
+          'them, but it checks which app posted each one first and reads nothing from any app except those four. '
+          'A notification that shows a one-time code is dropped before it is written anywhere. A payment that a text '
+          'and a notification both report is normally kept once.',
         ),
         _para('It does not read your contacts, calls, photos, email or what is on your screen.'),
         const SectionTitle('Where it goes'),
@@ -42,7 +44,7 @@ class AboutScreen extends StatelessWidget {
           'and LEDGR has no internet permission, so it cannot send anything.',
         ),
         _para(
-          'A NayaPay notification waits as plain text in LEDGR\'s private storage until the next sync, then '
+          'A wallet notification waits as plain text in LEDGR\'s private storage until the next sync, then '
           'moves into the encrypted ledger.',
         ),
         _para(
