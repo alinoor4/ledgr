@@ -152,5 +152,19 @@ int? findAmount(String body) {
   return m == null ? null : parseMinor(m[1]!);
 }
 
+// A receipt lists its items before its total, so the amount written after "total" or "amount paid" beats the first one.
+final _total = RegExp(
+  r'\b(?:total|amount (?:paid|charged|due)|you paid)\b[^\d\n]{0,25}?(?:rs\.?|pkr)\s*,?\s*(\d[\d,]*(?:\.\d{1,2})?)',
+  caseSensitive: false,
+);
+
+/// What a receipt comes to, in paisa: the last rupee amount written after "total" or "amount paid", else
+/// the first rupee amount. shortcut: a total with no Rs or PKR before it is not found here; the form it
+/// fills is checked by the user, so upgrade only if real receipts keep missing.
+int? findTotal(String body) {
+  final m = _total.allMatches(body).lastOrNull;
+  return m == null ? findAmount(body) : parseMinor(m[1]!);
+}
+
 /// Whether an unmatched message is worth a look in the review queue.
 bool mentionsAmount(String body) => _rupees.hasMatch(body) || _foreign.hasMatch(body);

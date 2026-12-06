@@ -223,3 +223,11 @@ Future<List<Sms>> _readSms(DateTime after, List<String> senders) async {
 Future<List<String>> _newSenders(List<String> known, DateTime after) async =>
     await _native.invokeListMethod<String>('newSenders', {'afterMs': after.millisecondsSinceEpoch, 'known': known}) ??
     [];
+
+/// Text another app shared with LEDGR through the share sheet (the subject too, when it sent one), or
+/// null. Android hands it over once: asking again gives null.
+Future<({String text, String? subject})?> takeShare() async {
+  final shared = await _native.invokeMapMethod<String, String?>('takeShare');
+  final text = shared?['text'];
+  return text == null ? null : (text: text, subject: shared!['subject']);
+}

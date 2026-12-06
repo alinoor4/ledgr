@@ -26,7 +26,11 @@ class AboutScreen extends StatelessWidget {
           'sender you choose to track when LEDGR asks. It reads the text only of those. For any other '
           'sender it learns only the ID, and only when a message mentions a transfer, so it can ask you first.',
         ),
-        _para('It does not read your contacts, calls, photos, other apps or what is on your screen.'),
+        _para(
+          'Text you share to LEDGR from another app, such as an emailed receipt, only when you share it. '
+          'It fills in the add form, and nothing is saved until you press Save.',
+        ),
+        _para('It does not read your contacts, calls, photos, email or what is on your screen.'),
         const SectionTitle('Where it goes'),
         _para(
           'The ledger is encrypted with a key that stays in this phone\'s Keystore. It is not backed up, '

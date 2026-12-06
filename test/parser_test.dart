@@ -72,6 +72,17 @@ void main() {
     expect(mentionsAmount('Your OTP is 123456'), isFalse);
   });
 
+  test('a receipt\'s total beats its first amount; with no total the first amount is used', () {
+    const receipt =
+        'Your order\nBiryani  Rs. 650\nDelivery  Rs. 100\nSubtotal Rs. 750\n'
+        'Total (incl. tax): Rs. 825.50\nAmount paid: PKR 825.50';
+    expect(findTotal(receipt), 82550);
+    expect(findTotal('Item Rs 40, other Rs 60'), 4000); // no total: the first amount
+    expect(findTotal('You paid Rs. 1,250.50 today'), 125050);
+    expect(findTotal('Total items: 3, Rs 90'), 9000); // the 3 is not an amount
+    expect(findTotal('Total: USD 20'), isNull); // not a rupee amount, so it is not read as one
+  });
+
   test('a Meezan message with a TID has its date and TID as reference, and one without has none', () {
     final p = providerFor('8079')!;
     for (final c in corpus.where((c) => c.sender == '8079' && (c.kind == 'debit' || c.kind == 'credit'))) {

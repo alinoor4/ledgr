@@ -1,5 +1,6 @@
 package pk.edu.comsats.ledgr
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.provider.Telephony
@@ -12,10 +13,29 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
 
     private val debuggable get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
+    // Text another app shared with LEDGR (an emailed receipt), kept until Dart takes it.
+    private var share: Map<String, String>? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Release only: FLAG_SECURE also blacks out screenshots, recordings and screen mirroring.
         if (!debuggable) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        keepShare(intent)
+    }
+
+    // launchMode singleTask: a share into the running app arrives here, not in a second instance.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        keepShare(intent)
+    }
+
+    // The text of a plain-text share, and its subject when the sender gave one.
+    private fun keepShare(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: return
+        val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+        share = if (subject == null) mapOf("text" to text) else mapOf("text" to text, "subject" to subject)
+        intent.action = null // a recreated activity must not hand the same text over again
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -29,6 +49,7 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
                     "newSenders" -> result.success(newSenders(
                         call.argument<Number>("afterMs")!!.toLong(),
                         call.argument<List<String>>("known")!!))
+                    "takeShare" -> { result.success(share); share = null }
                     else -> result.notImplemented()
                 }
             }

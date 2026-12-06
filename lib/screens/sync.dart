@@ -301,7 +301,54 @@ Future<int?> _walletFor(String sender) async {
 
 bool _looksLikeCredit(String text) => RegExp(r'received|credited', caseSensitive: false).hasMatch(text);
 
-/// "Paste a message": runs every provider's templates on the text and opens the add form prefilled.
+/// What a pasted or shared [text] makes of an add form, or [say], why it can't be one. Every provider's
+/// templates read it first (a pasted SMS), then the amount found in it. [receipt] is for text shared
+/// from an email: it takes the receipt's total rather than its first amount, is an expense unless it
+/// says credited or refund ("received" is on most receipts), and the text itself isn't kept.
+/// [subject], an email's, becomes the note.
+Future<({Draft? draft, String? say})> readText(String text, {String? subject, bool receipt = false}) async {
+  final keep = receipt ? null : text;
+  for (final p in providers) {
+    final r = parse(p, text);
+    if (r == null) continue;
+    if (r.kind == 'ignore') {
+      return (draft: null, say: 'LEDGR would ignore that message: a promo, an OTP or a declined payment.');
+    }
+    final draft = Draft(
+      amountMinor: r.amountMinor,
+      debit: r.kind == 'debit',
+      walletId: await _walletFor(p.senders.first),
+      counterparty: r.counterparty,
+      at: DateTime.now(),
+      rawText: keep,
+      note: subject,
+    );
+    return (draft: draft, say: null);
+  }
+  final amount = receipt ? findTotal(text) : findAmount(text);
+  if (amount == null) return (draft: null, say: 'No amount found in that text.');
+  final credit = receipt ? RegExp(r'credited|refund', caseSensitive: false).hasMatch(text) : _looksLikeCredit(text);
+  final draft = Draft(amountMinor: amount, debit: !credit, at: DateTime.now(), rawText: keep, note: subject);
+  return (draft: draft, say: null);
+}
+
+/// Reads [text] (see [readText]) and opens the add form with it, or says why it can't. True once the
+/// form was opened and has been closed again.
+Future<bool> openFromText(BuildContext context, String text, {String? subject, bool receipt = false}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final r = await readText(text, subject: subject, receipt: receipt);
+  if (r.draft == null) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(r.say!)));
+    return false;
+  }
+  if (!context.mounted) return false;
+  await Navigator.push(context, MaterialPageRoute(builder: (_) => EditScreen(draft: r.draft)));
+  return true;
+}
+
+/// "Paste a message": the same reading as a text shared to LEDGR, from the Sync screen.
 class _PasteBox extends StatefulWidget {
   const _PasteBox();
 
@@ -321,32 +368,7 @@ class _PasteBoxState extends State<_PasteBox> {
   Future<void> _read() async {
     final text = _text.text.trim();
     if (text.isEmpty) return;
-    final messenger = ScaffoldMessenger.of(context);
-    void say(String s) => messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s)));
-
-    Draft? draft;
-    for (final p in providers) {
-      final r = parse(p, text);
-      if (r == null) continue;
-      if (r.kind == 'ignore') return say('LEDGR would ignore that message: a promo, an OTP or a declined payment.');
-      draft = Draft(
-        amountMinor: r.amountMinor,
-        debit: r.kind == 'debit',
-        walletId: await _walletFor(p.senders.first),
-        counterparty: r.counterparty,
-        at: DateTime.now(),
-        rawText: text,
-      );
-      break;
-    }
-    final amount = findAmount(text);
-    if (draft == null && amount == null) return say('No amount found in that text.');
-    draft ??= Draft(amountMinor: amount, debit: !_looksLikeCredit(text), at: DateTime.now(), rawText: text);
-    if (!mounted) return;
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => EditScreen(draft: draft)));
-    _text.clear();
+    if (await openFromText(context, text) && mounted) _text.clear();
   }
 
   @override

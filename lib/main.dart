@@ -10,6 +10,7 @@ import 'screens/lock.dart';
 import 'screens/records.dart';
 import 'screens/sync.dart';
 import 'screens/wallets.dart';
+import 'sync.dart' show takeShare;
 import 'theme/app_theme.dart';
 
 void main() => runApp(const LedgrApp());
@@ -28,7 +29,8 @@ class LedgrApp extends StatelessWidget {
 }
 
 /// The five tabs, with Sync in the side drawer. IndexedStack keeps each tab alive, so a tab keeps its
-/// place when you switch. Pulling down on any of them runs the sync.
+/// place when you switch. Pulling down on any of them runs the sync. Text shared to LEDGR from another
+/// app (an emailed receipt) opens the add form with it.
 class Home extends StatefulWidget {
   const Home({super.key});
 
@@ -36,8 +38,33 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
+class _HomeState extends State<Home> with WidgetsBindingObserver {
   int _tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _openShared(); // LEDGR was started by a share
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _openShared(); // a share into the running app brings it forward
+  }
+
+  /// The form opens under the lock screen if LEDGR is locked, and is there once it is unlocked.
+  Future<void> _openShared() async {
+    final shared = await takeShare();
+    if (shared == null || !mounted) return;
+    await openFromText(context, shared.text, subject: shared.subject, receipt: true);
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(

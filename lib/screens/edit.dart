@@ -17,6 +17,7 @@ class Draft {
     this.counterparty,
     this.at,
     this.rawText,
+    this.note,
     this.sourceRef,
     this.reviewId,
   });
@@ -26,6 +27,9 @@ class Draft {
   final String? counterparty;
   final DateTime? at;
   final String? rawText;
+
+  /// The note to start with: the subject of an email shared with LEDGR.
+  final String? note;
 
   /// Set for an SMS taken from the review queue: saving under its ref means a later import skips it.
   final String? sourceRef;
@@ -105,7 +109,7 @@ class _EditFormState extends State<_EditForm> {
         ? ''
         : plainMinor(widget.draft!.amountMinor!),
   );
-  late final _note = TextEditingController(text: widget.row?.tx.note ?? '');
+  late final _note = TextEditingController(text: widget.row?.tx.note ?? widget.draft?.note ?? '');
   late final String? _counterparty = widget.row?.tx.counterparty ?? widget.draft?.counterparty;
   late bool _debit = widget.row != null ? widget.row!.tx.direction != 'credit' : widget.draft?.debit ?? true;
   late int _walletId = widget.row?.tx.walletId ?? widget.draft?.walletId ?? widget.wallets.first.id;
