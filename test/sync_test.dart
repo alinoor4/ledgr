@@ -35,6 +35,27 @@ void main() {
       expect(await d.select(d.transactions).get(), hasLength(1));
     });
 
+    test('one payment texted twice is one row; a reversal, another TID and a message without a TID stay', () async {
+      const sent =
+          'PKR 750.00 sent to Z.ABBAS PK12DEMOxx345 as RAAST payment from your AC# xxx4821 of DEMO SC.2 LHR on 04-Nov-2026 at 14:07 TID:481203.';
+      // Same minute as the payment, so only the direction tells the two keys apart.
+      const reversed =
+          'PKR 750.00 is reversed into your A/C xxx4821 of DEMO SC.2 LHR on 04-Nov-2026 at 14:07 TID:481203';
+      const alert =
+          'PKR 1,500.00 has been debited at 13:20 on 02-Sep-2026, If you have not done this transaction, please inform us at 021111000111';
+      final t = DateTime(2026, 11, 4, 14, 7);
+      await importMessages(d, [
+        _sms(1, '8079', sent, t),
+        _sms(2, '8079', sent, t.add(const Duration(minutes: 4))), // the bank's repeat
+        _sms(3, '8079', reversed, t.add(const Duration(seconds: 72))),
+        _sms(4, '8079', sent.replaceFirst('481203', '481204'), t.add(const Duration(minutes: 1))),
+        _sms(5, '8079', alert, t), // no TID: two of these are two payments
+        _sms(6, '8079', alert, t.add(const Duration(minutes: 1))),
+      ]);
+      final rows = await d.select(d.transactions).get();
+      expect((rows.length, rows.where((x) => x.direction == 'credit').length), (5, 1));
+    });
+
     test('a provider\'s wallet appears with its first message, and the row carries what was read', () async {
       await importMessages(d, [_sms(1, '8025', _received), _sms(2, '8025', _careem)]);
       final wallets = await d.select(d.wallets).get();

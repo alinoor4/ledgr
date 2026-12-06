@@ -12,21 +12,27 @@ class Template {
 }
 
 class Provider {
-  Provider(this.key, this.name, this.senders, this.templates, {String? balance})
-    : balance = balance == null ? null : RegExp(balance, caseSensitive: false);
+  Provider(this.key, this.name, this.senders, this.templates, {String? balance, String? ref})
+    : balance = balance == null ? null : RegExp(balance, caseSensitive: false),
+      ref = ref == null ? null : RegExp(ref, caseSensitive: false);
   final String key; // stored in wallets.provider
   final String name; // the wallet's name
   final List<String> senders; // exact SMS addresses, as seen in an inbox
   final List<Template> templates; // tried in order
   final RegExp? balance; // named group: balance
+  // Named group: ref, the bank's own id for a payment. A bank that sends one payment twice has one,
+  // and importMessages stores a payment once per ref. shortcut: a message without it (the pattern
+  // finds nothing) is keyed on its SMS id, so a repeat of it is stored twice; upgrade when one shows up.
+  final RegExp? ref;
 }
 
 class Parsed {
-  const Parsed(this.kind, this.amountMinor, {this.counterparty, this.balanceMinor});
+  const Parsed(this.kind, this.amountMinor, {this.counterparty, this.balanceMinor, this.ref});
   final String kind; // 'debit' | 'credit' | 'ignore'
   final int amountMinor;
   final String? counterparty;
   final int? balanceMinor;
+  final String? ref; // see Provider.ref
 }
 
 /// null: no template matched (the message goes to review if it mentions an amount).
@@ -48,6 +54,7 @@ Parsed? parse(Provider p, String body) {
       amount + fee,
       counterparty: m.groupNames.contains('counterparty') ? m.namedGroup('counterparty')?.trim() : null,
       balanceMinor: bal == null ? null : parseMinor(bal),
+      ref: p.ref?.firstMatch(text)?.namedGroup('ref'),
     );
   }
   return null;
@@ -107,6 +114,9 @@ final providers = [
       // A reversal gives back an earlier debit, so it is a credit like the bank's own credits.
       Template('mz.credited', 'credit', _pkr(r'is (?:credited as|reversed into) ')),
     ],
+    // Meezan has sent one payment's alert twice, identical, minutes apart. Its date plus its TID
+    // identify the payment: a TID alone repeats from day to day.
+    ref: r'(?<ref>\d{1,2}-[a-z]{3}-\d{4}.*?tid:\d+)',
   ),
   Provider(
     'jazzcash',

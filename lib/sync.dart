@@ -82,7 +82,9 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
               categoryId: ids[categoryName(r.kind, r.counterparty, merchants)] ?? ids['Other']!,
               occurredAt: m.date,
               source: 'sms',
-              sourceRef: Value(m.ref),
+              // The bank's own id when it sends one, so a payment it texts twice is one row. The
+              // direction is in the key because a reversal carries the TID of the payment it undoes.
+              sourceRef: Value(r.ref == null ? m.ref : '${p.key}:${r.kind}:${r.ref}'),
               counterparty: Value(r.counterparty),
               rawText: Value(m.body),
             ),

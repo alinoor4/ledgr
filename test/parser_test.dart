@@ -71,4 +71,14 @@ void main() {
     expect(mentionsAmount('Dear users 5 offers'), isFalse); // "rs" inside a word is not a currency
     expect(mentionsAmount('Your OTP is 123456'), isFalse);
   });
+
+  test('a Meezan message with a TID has its date and TID as reference, and one without has none', () {
+    final p = providerFor('8079')!;
+    for (final c in corpus.where((c) => c.sender == '8079' && (c.kind == 'debit' || c.kind == 'credit'))) {
+      expect(parse(p, c.body)!.ref != null, c.body.contains('TID:'), reason: c.body);
+    }
+    const sent =
+        'PKR 750.00 sent to Z.ABBAS PK12DEMOxx345 as RAAST payment from your AC# xxx4821 of DEMO SC.2 LHR on 04-Nov-2026 at 14:07 TID:481203.';
+    expect(parse(p, sent)!.ref, '04-Nov-2026 at 14:07 TID:481203');
+  });
 }
