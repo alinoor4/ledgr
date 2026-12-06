@@ -7,8 +7,6 @@ import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
-import org.json.JSONArray
 
 class MainActivity : FlutterFragmentActivity() {   // local_auth needs a FragmentActivity
 
@@ -31,18 +29,6 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
                     "newSenders" -> result.success(newSenders(
                         call.argument<Number>("afterMs")!!.toLong(),
                         call.argument<List<String>>("known")!!))
-                    // M0 spike only: delete these two with lib/screens/sms_spike.dart once Meezan (8079)
-                    // and the second phone are exported. Debug builds only, so a release build can't list senders.
-                    "smsSenders" -> if (debuggable) result.success(smsSenders()) else result.notImplemented()
-                    "dumpSms" -> if (!debuggable) result.notImplemented() else {
-                        val sender = call.argument<String>("sender")!!
-                        // App-specific external storage: other apps can't read it on Android 11+,
-                        // and `adb pull` copies it byte for byte from any shell.
-                        val file = File(getExternalFilesDir(null),
-                            "sms_${sender.replace(Regex("[^A-Za-z0-9+]"), "_")}.json")
-                        file.writeText(JSONArray(readSms(0, listOf(sender))).toString(2))
-                        result.success(file.path)
-                    }
                     else -> result.notImplemented()
                 }
             }
@@ -85,19 +71,5 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
             while (c.moveToNext()) c.getString(0)?.let { out += it }
         }
         return out.toList()
-    }
-
-    // Spike only: every sender address in the inbox with its message count, so you can copy each
-    // wallet's exact address. Reads addresses, never bodies.
-    private fun smsSenders(): Map<String, Int> {
-        val counts = mutableMapOf<String, Int>()
-        contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, arrayOf("address"), null, null, null)
-            ?.use { c ->
-                while (c.moveToNext()) {
-                    val a = c.getString(0) ?: continue
-                    counts[a] = (counts[a] ?: 0) + 1
-                }
-            }
-        return counts
     }
 }

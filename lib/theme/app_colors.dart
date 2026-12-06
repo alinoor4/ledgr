@@ -12,4 +12,5 @@ class AppColors {
   static const muted = Color(0xFFB5B29A); // secondary text
   static const income = Color(0xFF7BC47F); // green
   static const expense = Color(0xFFF4816A); // coral
+  static const warning = Color(0xFFFFB74D); // amber: a budget at 80%
 }

@@ -114,6 +114,10 @@ const _seedCategories = [
   ('Other', 'category', false),
 ];
 
+/// One of the eight seeded categories. The categoriser and the add form find Other, Income and the
+/// rest by name, so these are never renamed or deleted; the user's own categories are free to be.
+bool isSeededCategory(Category c) => _seedCategories.any((s) => s.$1 == c.name);
+
 @DriftDatabase(
   tables: [Wallets, Categories, Transactions, ReviewItems, MerchantCategories, Budgets, Settings, Senders],
 )
@@ -170,16 +174,22 @@ class AppDatabase extends _$AppDatabase {
         return (expense: sums['debit'] ?? 0, income: sums['credit'] ?? 0);
       });
 
-  /// Opening balance plus credits minus debits. Transfers count here: they do move money.
-  Stream<List<({Wallet wallet, int balance})>> watchBalances() =>
+  /// What the wallet's latest message quoted as its balance (see lastBalanceAt for how old that is).
+  /// Cash, which no message describes, is its opening balance plus credits minus debits; transfers
+  /// count there, they do move money. Any other wallet has none until a message quotes one: its
+  /// imported history is only part of the account, so adding that up would show a wrong figure.
+  Stream<List<({Wallet wallet, int? balance})>> watchBalances() =>
       customSelect(
-        '''SELECT w.*, w.opening_balance_minor + COALESCE((
-             SELECT SUM(CASE t.direction WHEN 'credit' THEN t.amount_minor ELSE -t.amount_minor END)
-             FROM transactions t WHERE t.wallet_id = w.id), 0) AS balance
+        '''SELECT w.*, CASE
+             WHEN w.last_balance_minor IS NOT NULL THEN w.last_balance_minor
+             WHEN w.provider = 'cash' THEN w.opening_balance_minor + COALESCE((
+               SELECT SUM(CASE t.direction WHEN 'credit' THEN t.amount_minor ELSE -t.amount_minor END)
+               FROM transactions t WHERE t.wallet_id = w.id), 0)
+           END AS balance
            FROM wallets w ORDER BY w.id''',
         readsFrom: {wallets, transactions},
       ).watch().map(
-        (rows) => [for (final r in rows) (wallet: wallets.map(r.data), balance: r.read<int>('balance'))],
+        (rows) => [for (final r in rows) (wallet: wallets.map(r.data), balance: r.readNullable<int>('balance'))],
       );
 
   /// Spending per category in [from, to), biggest first, without Transfers.
@@ -196,22 +206,133 @@ class AppDatabase extends _$AppDatabase {
         (rows) => [for (final r in rows) (category: categories.map(r.data), total: r.read<int>('total'))],
       );
 
-  Stream<List<({Category category, int limit})>> watchBudgets() =>
-      select(budgets)
-          .join([innerJoin(categories, categories.id.equalsExp(budgets.categoryId))])
+  /// The categories a limit makes sense for (not Transfers, not Income), each with its monthly limit (null
+  /// if it has none) and what went out of it in [from, to).
+  Stream<List<({Category category, int? limit, int spent})>> watchBudgetRows(DateTime from, DateTime to) =>
+      customSelect(
+        '''SELECT c.*, b.monthly_limit_minor AS lim,
+             COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount_minor END), 0) AS spent
+           FROM categories c
+           LEFT JOIN budgets b ON b.category_id = c.id
+           LEFT JOIN transactions t ON t.category_id = c.id AND t.occurred_at >= ? AND t.occurred_at < ?
+           WHERE c.exclude_from_totals = 0 AND c.name <> 'Income'
+           GROUP BY c.id ORDER BY c.id''',
+        variables: [Variable.withDateTime(from), Variable.withDateTime(to)],
+        readsFrom: {categories, budgets, transactions},
+      ).watch().map(
+        (rows) => [
+          for (final r in rows)
+            (category: categories.map(r.data), limit: r.readNullable<int>('lim'), spent: r.read<int>('spent')),
+        ],
+      );
+
+  Stream<List<ReviewItem>> watchReview() => select(reviewItems).watch();
+
+  /// Sets the monthly limit of a category, or replaces it.
+  Future<void> setBudget(int categoryId, int limitMinor) => into(
+    budgets,
+  ).insertOnConflictUpdate(BudgetsCompanion.insert(categoryId: Value(categoryId), monthlyLimitMinor: limitMinor));
+
+  Future<void> clearBudget(int categoryId) => (delete(budgets)..where((b) => b.categoryId.equals(categoryId))).go();
+
+  /// Every category with what went out of it and into it in [from, to), for the Categories tab.
+  Stream<List<({Category category, int spent, int received})>> watchCategoryTotals(DateTime from, DateTime to) =>
+      customSelect(
+        '''SELECT c.*,
+             COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount_minor END), 0) AS spent,
+             COALESCE(SUM(CASE WHEN t.direction = 'credit' THEN t.amount_minor END), 0) AS received
+           FROM categories c
+           LEFT JOIN transactions t ON t.category_id = c.id AND t.occurred_at >= ? AND t.occurred_at < ?
+           GROUP BY c.id ORDER BY c.id''',
+        variables: [Variable.withDateTime(from), Variable.withDateTime(to)],
+        readsFrom: {categories, transactions},
+      ).watch().map(
+        (rows) => [
+          for (final r in rows)
+            (category: categories.map(r.data), spent: r.read<int>('spent'), received: r.read<int>('received')),
+        ],
+      );
+
+  /// Whether another category already has [name], ignoring case. Names stay unique because the
+  /// categoriser and the add form look a category up by name.
+  Future<bool> categoryNameTaken(String name, {int? exceptId}) async =>
+      (await select(categories).get()).any((c) => c.id != exceptId && c.name.toLowerCase() == name.toLowerCase());
+
+  Future<void> addCategory(String name, String icon) =>
+      into(categories).insert(CategoriesCompanion.insert(name: name, icon: icon));
+
+  /// Renames one of the user's own categories and changes its icon.
+  Future<void> editCategory(int id, String name, String icon) async {
+    await _ownCategory(id);
+    await (update(categories)..where((c) => c.id.equals(id))).write(
+      CategoriesCompanion(name: Value(name), icon: Value(icon)),
+    );
+  }
+
+  /// Deletes one of the user's own categories. Its transactions and learned merchants move to Other. Its
+  /// budget is dropped rather than moved: Other may have one already, and a budget is one row per category.
+  Future<void> deleteCategory(int id) => transaction(() async {
+    await _ownCategory(id);
+    final other = await (select(categories)..where((c) => c.name.equals('Other'))).getSingle();
+    await (update(transactions)..where((t) => t.categoryId.equals(id))).write(
+      TransactionsCompanion(categoryId: Value(other.id)),
+    );
+    await (update(merchantCategories)..where((m) => m.categoryId.equals(id))).write(
+      MerchantCategoriesCompanion(categoryId: Value(other.id)),
+    );
+    await (delete(budgets)..where((b) => b.categoryId.equals(id))).go();
+    await (delete(categories)..where((c) => c.id.equals(id))).go();
+  });
+
+  Future<void> _ownCategory(int id) async {
+    final c = await (select(categories)..where((c) => c.id.equals(id))).getSingle();
+    if (isSeededCategory(c)) throw StateError('"${c.name}" is a built-in category');
+  }
+
+  /// The merchants whose category the user fixed with "always use this category".
+  Stream<List<({String merchant, Category category})>> watchLearned() =>
+      select(merchantCategories)
+          .join([innerJoin(categories, categories.id.equalsExp(merchantCategories.categoryId))])
           .watch()
           .map(
             (rows) => [
-              for (final r in rows) (category: r.readTable(categories), limit: r.readTable(budgets).monthlyLimitMinor),
+              for (final r in rows)
+                (merchant: r.readTable(merchantCategories).merchant, category: r.readTable(categories)),
             ],
           );
 
-  Stream<List<ReviewItem>> watchReview() => select(reviewItems).watch();
+  Future<void> forgetMerchant(String merchant) =>
+      (delete(merchantCategories)..where((m) => m.merchant.equals(merchant))).go();
+
+  /// Expense and income of each of the [count] months up to and including the one that contains
+  /// [last], oldest first, without Transfers. The months are cut here in Dart, as monthRange does,
+  /// and not with SQLite's 'localtime', so they can't disagree with the Records strip.
+  Stream<List<({DateTime month, int expense, int income})>> watchMonthly(DateTime last, int count) {
+    final first = DateTime(last.year, last.month - count + 1);
+    final q = select(transactions).join([innerJoin(categories, categories.id.equalsExp(transactions.categoryId))])
+      ..where(
+        categories.excludeFromTotals.equals(false) &
+            transactions.occurredAt.isBiggerOrEqualValue(first) &
+            transactions.occurredAt.isSmallerThanValue(DateTime(last.year, last.month + 1)),
+      );
+    return q.watch().map((rows) {
+      final months = [for (var i = 0; i < count; i++) DateTime(first.year, first.month + i)];
+      final expense = {for (final m in months) m: 0};
+      final income = {for (final m in months) m: 0};
+      for (final r in rows) {
+        final t = r.readTable(transactions);
+        final bucket = t.direction == 'debit' ? expense : income;
+        final m = DateTime(t.occurredAt.year, t.occurredAt.month);
+        bucket[m] = bucket[m]! + t.amountMinor;
+      }
+      return [for (final m in months) (month: m, expense: expense[m]!, income: income[m]!)];
+    });
+  }
 }
 
 /// The one database. It opens on first use, so a failure (missing key, no SQLCipher) reaches the
-/// screens as a stream error.
-final db = AppDatabase();
+/// screens as a stream error. Not final only so a widget test can swap in an in-memory one.
+AppDatabase db = AppDatabase();
 
 const _name = 'ledgr'; // drift_flutter keeps it as ledgr.sqlite in the app's documents folder
 

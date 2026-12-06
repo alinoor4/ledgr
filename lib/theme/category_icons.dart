@@ -14,6 +14,19 @@ const categoryStyles = <String, ({IconData icon, Color color})>{
   'swap_horiz': (icon: Icons.swap_horiz, color: Color(0xFF4DB6AC)),
   'work': (icon: Icons.work, color: AppColors.income),
   'category': (icon: Icons.category, color: Color(0xFF9E9E9E)),
+  // More for the categories a user adds. The picker offers all of them.
+  'home': (icon: Icons.home, color: Color(0xFFA1887F)),
+  'local_hospital': (icon: Icons.local_hospital, color: Color(0xFFF06292)),
+  'school': (icon: Icons.school, color: Color(0xFF7986CB)),
+  'flight': (icon: Icons.flight, color: Color(0xFF4FC3F7)),
+  'local_grocery_store': (icon: Icons.local_grocery_store, color: Color(0xFFAED581)),
+  'movie': (icon: Icons.movie, color: Color(0xFFBA68C8)),
+  'local_gas_station': (icon: Icons.local_gas_station, color: Color(0xFFFF8A65)),
+  'card_giftcard': (icon: Icons.card_giftcard, color: Color(0xFFFFD54F)),
+  'savings': (icon: Icons.savings, color: Color(0xFF4DD0E1)),
+  'fitness_center': (icon: Icons.fitness_center, color: Color(0xFFDCE775)),
+  'pets': (icon: Icons.pets, color: Color(0xFF90A4AE)),
+  'bolt': (icon: Icons.bolt, color: Color(0xFFFFE082)),
 };
 
 /// Wallet tile colour per provider key (`wallets.provider`); M2 adds JazzCash and the rest.

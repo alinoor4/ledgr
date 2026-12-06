@@ -1,14 +1,13 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../db.dart';
+import '../export.dart';
 import '../parser.dart';
 import '../sync.dart';
 import '../theme/app_colors.dart';
 import '../widgets.dart';
 import 'edit.dart';
-import 'sms_spike.dart';
 
 bool _syncing = false;
 
@@ -76,7 +75,7 @@ Future<bool> _askHistory(BuildContext context) async {
         builder: (context) => AlertDialog(
           title: const Text('Import the last 6 months?'),
           content: const Text(
-            'LEDGR can read your older wallet messages once, so Analytics has history from day one. '
+            'LEDGR can read your older wallet messages once, so Analysis has history from day one. '
             'Otherwise it starts from now.',
           ),
           actions: [
@@ -225,16 +224,6 @@ class SyncScreen extends StatelessWidget {
               ? const EmptyState(Icons.inbox_outlined, 'Nothing to review.\nMessages LEDGR can\'t read wait here.')
               : Column(children: [for (final i in items) _ReviewTile(i)]),
         ),
-        // The M0 spike, for running on the second phone. Debug builds only; deleted once Meezan (8079)
-        // and the second phone are exported.
-        if (kDebugMode)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.bug_report_outlined),
-            title: const Text('SMS spike (M0, debug builds only)'),
-            subtitle: const Text('Lists sender IDs and saves a sender\'s messages to a file', style: mutedStyle),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SmsSpikeScreen())),
-          ),
       ],
     ),
   );
@@ -258,10 +247,7 @@ class _ReviewTile extends StatelessWidget {
     margin: const EdgeInsets.only(top: 8),
     elevation: 0,
     color: AppColors.card,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-      side: const BorderSide(color: AppColors.border),
-    ),
+    shape: cardShape(),
     child: ListTile(
       onTap: () async {
         final walletId = await _walletFor(item.sender);
@@ -285,10 +271,20 @@ class _ReviewTile extends StatelessWidget {
       },
       title: Text('${item.sender} · ${whenLabel(item.receivedAt)}'),
       subtitle: Text(item.body, maxLines: 4, overflow: TextOverflow.ellipsis, style: mutedStyle),
-      trailing: IconButton(
-        icon: const Icon(Icons.close),
-        tooltip: 'Ignore',
-        onPressed: () => (db.delete(db.reviewItems)..where((r) => r.id.equals(item.id))).go(),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.ios_share),
+            tooltip: 'Share its layout, digits hidden',
+            onPressed: () => shareLayout(context, item.body),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: 'Ignore',
+            onPressed: () => (db.delete(db.reviewItems)..where((r) => r.id.equals(item.id))).go(),
+          ),
+        ],
       ),
     ),
   );

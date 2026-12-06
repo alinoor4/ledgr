@@ -100,10 +100,10 @@ class _EditFormState extends State<_EditForm> {
   final _form = GlobalKey<FormState>();
   late final _amount = TextEditingController(
     text: widget.row != null
-        ? _plain(widget.row!.tx.amountMinor)
+        ? plainMinor(widget.row!.tx.amountMinor)
         : widget.draft?.amountMinor == null
         ? ''
-        : _plain(widget.draft!.amountMinor!),
+        : plainMinor(widget.draft!.amountMinor!),
   );
   late final _note = TextEditingController(text: widget.row?.tx.note ?? '');
   late final String? _counterparty = widget.row?.tx.counterparty ?? widget.draft?.counterparty;
@@ -134,17 +134,7 @@ class _EditFormState extends State<_EditForm> {
     super.dispose();
   }
 
-  /// 125000 → "1250", 125050 → "1250.50": what the user would have typed.
-  static String _plain(int minor) =>
-      minor % 100 == 0 ? '${minor ~/ 100}' : '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}';
-
   int _defaultCategory(bool debit) => widget.categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Income')).id;
-
-  static String? _checkAmount(String? v) {
-    final s = (v ?? '').trim();
-    if (!RegExp(r'^\d{1,9}(\.\d{1,2})?$').hasMatch(s)) return 'Enter an amount like 250 or 250.50';
-    return parseMinor(s)! > 0 ? null : 'The amount must be more than zero';
-  }
 
   Future<void> _pickDate() async {
     final d = await showDatePicker(
@@ -266,7 +256,7 @@ class _EditFormState extends State<_EditForm> {
             textAlign: TextAlign.end,
             style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
             decoration: const InputDecoration(labelText: 'Amount', prefixText: 'Rs '),
-            validator: _checkAmount,
+            validator: checkAmount,
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<int>(

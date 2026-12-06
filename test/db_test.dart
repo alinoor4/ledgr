@@ -106,4 +106,98 @@ void main() {
     expect([for (final r in await d.watchTx(from: _from, to: _to).first) r.tx.amountMinor], [3, 2]);
     expect(await d.watchTx().first, hasLength(4));
   });
+
+  test('a balance is what the wallet\'s latest message quoted; Cash adds up; any other wallet has none yet', () async {
+    await add('credit', 200000, 'Income');
+    await add('debit', 50050, 'Food');
+    final meezan = await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'Meezan', provider: const Value('meezan')));
+    Future<Map<String, int?>> balances() async => {for (final b in await d.watchBalances().first) b.wallet.name: b.balance};
+    Future<void> quote(int walletId, int minor) =>
+        (d.update(d.wallets)..where((w) => w.id.equals(walletId))).write(WalletsCompanion(lastBalanceMinor: Value(minor)));
+
+    expect(await balances(), {'Cash': 149950, 'Meezan': null});
+    await quote(meezan, 777700);
+    expect(await balances(), {'Cash': 149950, 'Meezan': 777700});
+    await quote(1, 5); // a quote wins over adding up, for any wallet
+    expect((await balances())['Cash'], 5);
+  });
+
+  test('a user category is added, renamed and deleted; deleting moves its rows to Other and drops its budget; the built-in ones refuse', () async {
+    await d.addCategory('Rent', 'home');
+    final rent = (await d.select(d.categories).get()).firstWhere((c) => c.name == 'Rent');
+    expect(await d.categoryNameTaken('rent'), isTrue); // ignoring case
+    expect(await d.categoryNameTaken('Rent', exceptId: rent.id), isFalse); // itself doesn't count
+    await d.editCategory(rent.id, 'Housing', 'home');
+    expect(await d.categoryNameTaken('Rent'), isFalse);
+
+    await add('debit', 100, 'Housing');
+    await d.into(d.merchantCategories).insert(MerchantCategoriesCompanion.insert(merchant: 'landlord', categoryId: rent.id));
+    await d.setBudget(rent.id, 5000000);
+    await d.deleteCategory(rent.id);
+
+    final other = await categoryId('Other');
+    expect((await d.select(d.transactions).get()).single.categoryId, other);
+    expect((await d.select(d.merchantCategories).get()).single.categoryId, other);
+    expect(await d.select(d.budgets).get(), isEmpty);
+    expect((await d.select(d.categories).get()).any((c) => c.name == 'Housing'), isFalse);
+
+    final food = await categoryId('Food');
+    await expectLater(d.deleteCategory(food), throwsStateError);
+    await expectLater(d.editCategory(food, 'Dining', 'restaurant'), throwsStateError);
+    expect(await d.categoryNameTaken('Food'), isTrue);
+  });
+
+  test('category totals split what went out from what came in', () async {
+    await add('debit', 1000, 'Food');
+    await add('debit', 500, 'Food');
+    await add('credit', 200, 'Food');
+    await add('debit', 700, 'Bills', at: DateTime(2026, 11, 30)); // last month
+    final totals = {for (final t in await d.watchCategoryTotals(_from, _to).first) t.category.name: (t.spent, t.received)};
+    expect(totals['Food'], (1500, 200));
+    expect(totals['Bills'], (0, 0));
+    expect(totals, hasLength(8)); // every category is listed, used or not
+  });
+
+  test('a budget is set, replaced and cleared; its row shows the month\'s spending and skips Transfers and Income', () async {
+    await add('debit', 1000, 'Food');
+    await add('debit', 500, 'Food');
+    await add('credit', 200, 'Food'); // money in is not spending
+    await add('debit', 700, 'Bills', at: DateTime(2026, 11, 30)); // last month
+    await add('debit', 9000, 'Transfers');
+    Future<Map<String, (int?, int)>> rows() async => {
+      for (final r in await d.watchBudgetRows(_from, _to).first) r.category.name: (r.limit, r.spent),
+    };
+
+    expect((await rows()).keys, ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Other']);
+    final food = await categoryId('Food');
+    await d.setBudget(food, 300000);
+    await d.setBudget(food, 400000);
+    expect(await rows(), containsPair('Food', (400000, 1500)));
+    expect(await rows(), containsPair('Bills', (null, 0)));
+    await d.clearBudget(food);
+    expect(await rows(), containsPair('Food', (null, 1500)));
+  });
+
+  test('learned merchants are listed with their category and can be forgotten', () async {
+    await d.into(d.merchantCategories).insert(MerchantCategoriesCompanion.insert(merchant: 'careem', categoryId: await categoryId('Transport')));
+    expect([for (final l in await d.watchLearned().first) (l.merchant, l.category.name)], [('careem', 'Transport')]);
+    await d.forgetMerchant('careem');
+    expect(await d.watchLearned().first, isEmpty);
+  });
+
+  test('the monthly series runs oldest first, keeps empty months and leaves out transfers and other months', () async {
+    await add('debit', 100, 'Food', at: DateTime(2026, 9, 30, 23, 59)); // before the window
+    await add('debit', 200, 'Food', at: DateTime(2026, 10)); // the window's first instant
+    await add('credit', 900, 'Income', at: DateTime(2026, 12, 6));
+    await add('debit', 50, 'Food', at: DateTime(2026, 12, 6));
+    await add('debit', 30000, 'Transfers', at: DateTime(2026, 12, 6));
+    final series = await d.watchMonthly(DateTime(2026, 12, 15), 3).first;
+    expect([for (final m in series) (m.month, m.expense, m.income)], [
+      (DateTime(2026, 10), 200, 0),
+      (DateTime(2026, 11), 0, 0),
+      (DateTime(2026, 12), 50, 900),
+    ]);
+    final overNewYear = await d.watchMonthly(DateTime(2027, 1), 3).first;
+    expect([for (final m in overNewYear) m.month], [DateTime(2026, 11), DateTime(2026, 12), DateTime(2027)]);
+  });
 }

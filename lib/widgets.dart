@@ -175,7 +175,7 @@ class AllWalletsBanner extends StatelessWidget {
         Live(
           () => db.watchBalances(),
           (context, list) => Text(
-            '[ All Wallets ${formatMinor(list.fold(0, (sum, b) => sum + b.balance))} ]',
+            '[ All Wallets ${formatMinor(list.fold(0, (sum, b) => sum + (b.balance ?? 0)))} ]',
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
         ),
@@ -213,7 +213,7 @@ class CategoryDisc extends StatelessWidget {
   }
 }
 
-RoundedRectangleBorder _cardShape() =>
+RoundedRectangleBorder cardShape() =>
     RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: AppColors.border));
 
 /// One transaction as a flat card: category disc, title, "category · wallet · when", signed amount.
@@ -230,7 +230,7 @@ class TransactionTile extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8),
       elevation: 0,
       color: AppColors.card,
-      shape: _cardShape(),
+      shape: cardShape(),
       child: ListTile(
         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => EditScreen(row: row))),
         leading: CategoryDisc(row.category),
@@ -250,18 +250,18 @@ class TransactionTile extends StatelessWidget {
   }
 }
 
-/// A wallet with its balance; tapping opens that wallet's transactions.
+/// A wallet with its balance and how old that is; tapping opens that wallet's transactions.
 class WalletCard extends StatelessWidget {
   const WalletCard(this.wallet, this.balance, {super.key});
   final Wallet wallet;
-  final int balance;
+  final int? balance; // null until a message from the wallet quotes one
 
   @override
   Widget build(BuildContext context) => Card(
     margin: const EdgeInsets.only(top: 8),
     elevation: 0,
     color: AppColors.card,
-    shape: _cardShape(),
+    shape: cardShape(),
     child: ListTile(
       onTap: () => Navigator.push(
         context,
@@ -277,10 +277,20 @@ class WalletCard extends StatelessWidget {
         child: const Icon(Icons.account_balance_wallet, color: Colors.white),
       ),
       title: Text(wallet.name),
-      subtitle: Text(
-        'Balance: ${formatMinor(balance)}',
-        style: TextStyle(color: balance < 0 ? AppColors.expense : AppColors.income),
-      ),
+      subtitle: balance == null
+          ? const Text('No balance in its messages yet', style: mutedStyle)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Balance: ${formatMinor(balance!)}',
+                  style: TextStyle(color: balance! < 0 ? AppColors.expense : AppColors.income),
+                ),
+                // The quote's own date: the message may be old, and later payments are not subtracted.
+                if (wallet.lastBalanceAt != null)
+                  Text('as of ${DateFormat('MMM d, h:mm a').format(wallet.lastBalanceAt!)}', style: mutedStyle),
+              ],
+            ),
     ),
   );
 }

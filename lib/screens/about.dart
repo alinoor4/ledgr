@@ -1,0 +1,47 @@
+import 'package:flutter/material.dart';
+
+import '../theme/app_theme.dart';
+import '../widgets.dart';
+
+/// What LEDGR reads, where the data goes, and the licences. Worded for what ships: SMS only.
+class AboutScreen extends StatelessWidget {
+  const AboutScreen({super.key});
+
+  static Widget _para(String text) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Text(text, style: AppTheme.paragraph),
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('About LEDGR')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Automatic. Private.', style: Theme.of(context).textTheme.headlineSmall),
+        _para('Your ledger lives on this phone, encrypted, and goes nowhere else.'),
+        const SectionTitle('What it reads'),
+        _para(
+          'Text messages, and only those from your wallets: Mashreq NEO, Meezan and JazzCash, plus any '
+          'sender you choose to track when LEDGR asks. It reads the text only of those. For any other '
+          'sender it learns only the ID, and only when a message mentions a transfer, so it can ask you first.',
+        ),
+        _para('It does not read your contacts, calls, photos, other apps or what is on your screen.'),
+        const SectionTitle('Where it goes'),
+        _para(
+          'The ledger is encrypted with a key that stays in this phone\'s Keystore. It is not backed up, '
+          'and LEDGR has no internet permission, so it cannot send anything.',
+        ),
+        _para(
+          'Two things leave the phone, and only when you send them from the share sheet: an export of your '
+          'ledger (a CSV, which is not encrypted) and a message\'s layout with its digits hidden.',
+        ),
+        const SizedBox(height: 24),
+        OutlinedButton(
+          onPressed: () => showLicensePage(context: context, applicationName: 'LEDGR'),
+          child: const Text('LICENSES'),
+        ),
+      ],
+    ),
+  );
+}

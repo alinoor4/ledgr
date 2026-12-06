@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
-import 'screens/analytics.dart';
+import 'export.dart';
+import 'screens/about.dart';
+import 'screens/analysis.dart';
 import 'screens/budgets.dart';
+import 'screens/categories.dart';
 import 'screens/edit.dart';
 import 'screens/lock.dart';
 import 'screens/records.dart';
@@ -24,7 +27,7 @@ class LedgrApp extends StatelessWidget {
   );
 }
 
-/// The four tabs, with Sync in the side drawer. IndexedStack keeps each tab alive, so a tab keeps its
+/// The five tabs, with Sync in the side drawer. IndexedStack keeps each tab alive, so a tab keeps its
 /// place when you switch. Pulling down on any of them runs the sync.
 class Home extends StatefulWidget {
   const Home({super.key});
@@ -61,6 +64,22 @@ class _HomeState extends State<Home> {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const SyncScreen()));
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.ios_share),
+              title: const Text('Export CSV'),
+              onTap: () {
+                Navigator.pop(context);
+                askExportCsv(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: const Text('About'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const AboutScreen()));
+              },
+            ),
           ],
         ),
       ),
@@ -69,16 +88,28 @@ class _HomeState extends State<Home> {
       onRefresh: () => runSync(context),
       child: IndexedStack(
         index: _tab,
-        children: [const RecordsScreen(), const AnalyticsScreen(), const BudgetsScreen(), const WalletsScreen()],
+        children: [
+          const RecordsScreen(),
+          const AnalysisScreen(),
+          const BudgetsScreen(),
+          const WalletsScreen(),
+          const CategoriesScreen(),
+        ],
       ),
     ),
-    floatingActionButton: _tab == 0
-        ? FloatingActionButton(
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EditScreen())),
-            tooltip: 'Add transaction',
-            child: const Icon(Icons.add),
-          )
-        : null,
+    floatingActionButton: switch (_tab) {
+      0 => FloatingActionButton(
+        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EditScreen())),
+        tooltip: 'Add transaction',
+        child: const Icon(Icons.add),
+      ),
+      4 => FloatingActionButton(
+        onPressed: () => showCategoryDialog(context),
+        tooltip: 'Add category',
+        child: const Icon(Icons.add),
+      ),
+      _ => null,
+    },
     bottomNavigationBar: NavigationBar(
       selectedIndex: _tab,
       onDestinationSelected: (i) => setState(() => _tab = i),
@@ -102,6 +133,11 @@ class _HomeState extends State<Home> {
           icon: Icon(Icons.account_balance_wallet_outlined),
           selectedIcon: Icon(Icons.account_balance_wallet),
           label: 'Wallets',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.category_outlined),
+          selectedIcon: Icon(Icons.category),
+          label: 'Categories',
         ),
       ],
     ),

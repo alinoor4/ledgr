@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../db.dart';
 import '../widgets.dart';
 
-/// The banner over every wallet with its balance (opening balance plus credits minus debits). Cash is
-/// seeded, so the list is never empty. M2 adds the balance quoted in the wallet's latest message.
+/// The banner over every wallet, then a card each. A wallet's balance is what its latest message quoted
+/// (with the date, since it can be old); Cash, which no message describes, adds up its own entries.
+/// Cash is seeded, so the list is never empty. A tap opens that wallet's transactions.
 class WalletsScreen extends StatelessWidget {
   const WalletsScreen({super.key});
 

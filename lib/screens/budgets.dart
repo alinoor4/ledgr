@@ -1,28 +1,228 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../db.dart';
 import '../money.dart';
+import '../theme/app_colors.dart';
 import '../widgets.dart';
 
-/// The monthly limits. Setting them, and the progress bars, come with M3.
-class BudgetsScreen extends StatelessWidget {
+/// One monthly limit per category, the same every month: the month bar changes only what was spent.
+/// A card goes amber at 80% of its limit and coral at 100%.
+class BudgetsScreen extends StatefulWidget {
   const BudgetsScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => Live(
-    () => db.watchBudgets(),
-    (context, list) => list.isEmpty
-        ? pullable(const EmptyState(Icons.savings_outlined, 'No budgets yet.'))
-        : ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: [
-              for (final b in list)
-                ListTile(
-                  leading: CategoryDisc(b.category),
-                  title: Text(b.category.name),
-                  trailing: Text(formatMinor(b.limit)),
-                ),
-            ],
+  State<BudgetsScreen> createState() => _BudgetsScreenState();
+}
+
+class _BudgetsScreenState extends State<BudgetsScreen> {
+  DateTime _month = monthRange(DateTime.now()).$1;
+
+  @override
+  Widget build(BuildContext context) {
+    final (from, to) = monthRange(_month);
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          color: AppColors.appBar,
+          child: MonthBar(_month, (m) => setState(() => _month = m)),
+        ),
+        Expanded(
+          child: Live(
+            key: ValueKey(_month), // Live opens its stream once, so a new month needs a new Live
+            () => db.watchBudgetRows(from, to),
+            (context, rows) {
+              final budgeted = [
+                for (final r in rows)
+                  if (r.limit != null) r,
+              ];
+              final unbudgeted = [
+                for (final r in rows)
+                  if (r.limit == null) r,
+              ];
+              return Column(
+                children: [
+                  Container(
+                    width: double.infinity,
+                    color: AppColors.appBar, // pinned with the month bar: only the list below scrolls
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Figure('TOTAL BUDGET', budgeted.fold(0, (s, r) => s + r.limit!), AppColors.text),
+                        ),
+                        // Only what went out of the budgeted categories, so it sits against the limits beside it.
+                        Expanded(child: Figure('SPENT', budgeted.fold(0, (s, r) => s + r.spent), AppColors.expense)),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      children: [
+                        const SectionTitle('Budgeted categories'),
+                        if (budgeted.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 16),
+                            child: Text('No limits yet. Set one below.', style: mutedStyle),
+                          ),
+                        for (final r in budgeted) _BudgetCard(r.category, r.limit!, r.spent),
+                        if (unbudgeted.isNotEmpty) const SectionTitle('Not budgeted'),
+                        for (final r in unbudgeted) _UnbudgetedRow(r.category, r.spent),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _BudgetCard extends StatelessWidget {
+  const _BudgetCard(this.category, this.limit, this.spent);
+  final Category category;
+  final int limit;
+  final int spent;
+
+  @override
+  Widget build(BuildContext context) {
+    // Whole numbers, so 80% is exactly 80%.
+    final color = spent >= limit ? AppColors.expense : (spent * 5 >= limit * 4 ? AppColors.warning : AppColors.income);
+    final over = spent > limit;
+    Widget line(String label, int minor, Color amount) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: mutedStyle),
+          Text(formatMinor(minor), style: TextStyle(color: amount)),
+        ],
+      ),
+    );
+    return Card(
+      margin: const EdgeInsets.only(top: 8),
+      elevation: 0,
+      color: AppColors.card,
+      shape: cardShape(),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CategoryDisc(category, size: 36),
+                const SizedBox(width: 12),
+                Expanded(child: Text(category.name, style: const TextStyle(fontSize: 16))),
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_horiz),
+                  tooltip: 'More',
+                  onSelected: (what) =>
+                      what == 'change' ? _askLimit(context, category, limit) : db.clearBudget(category.id),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'change', child: Text('Change limit')),
+                    PopupMenuItem(value: 'remove', child: Text('Remove budget')),
+                  ],
+                ),
+              ],
+            ),
+            line('Limit', limit, AppColors.text),
+            line('Spent', spent, over ? AppColors.expense : AppColors.text),
+            line('Remaining', limit - spent, over ? AppColors.expense : AppColors.text),
+            const SizedBox(height: 10),
+            LinearProgressIndicator(
+              value: spent >= limit ? 1 : spent / limit,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(4),
+              color: color,
+              backgroundColor: AppColors.background,
+            ),
+            if (over)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('Limit exceeded', style: TextStyle(color: AppColors.expense, fontSize: 13)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UnbudgetedRow extends StatelessWidget {
+  const _UnbudgetedRow(this.category, this.spent);
+  final Category category;
+  final int spent;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: CategoryDisc(category),
+    title: Text(category.name),
+    subtitle: spent > 0 ? Text('Spent ${formatMinor(spent)}', style: mutedStyle) : null,
+    trailing: OutlinedButton(onPressed: () => _askLimit(context, category, null), child: const Text('SET BUDGET')),
+  );
+}
+
+/// Asks for [category]'s monthly limit, prefilled with [current] when there is one, and saves it.
+Future<void> _askLimit(BuildContext context, Category category, int? current) async {
+  final minor = await showDialog<int>(context: context, builder: (_) => _LimitDialog(category, current));
+  if (minor != null) await db.setBudget(category.id, minor);
+}
+
+class _LimitDialog extends StatefulWidget {
+  const _LimitDialog(this.category, this.current);
+  final Category category;
+  final int? current;
+
+  @override
+  State<_LimitDialog> createState() => _LimitDialogState();
+}
+
+class _LimitDialogState extends State<_LimitDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _limit = TextEditingController(text: widget.current == null ? '' : plainMinor(widget.current!));
+
+  @override
+  void dispose() {
+    _limit.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Row(
+      children: [
+        CategoryDisc(widget.category, size: 32),
+        const SizedBox(width: 12),
+        Expanded(child: Text(widget.category.name)),
+      ],
+    ),
+    content: Form(
+      key: _form,
+      child: TextFormField(
+        controller: _limit,
+        autofocus: true,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+        decoration: const InputDecoration(labelText: 'Limit per month', prefixText: 'Rs '),
+        validator: checkAmount,
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('CANCEL')),
+      TextButton(
+        onPressed: () {
+          if (_form.currentState!.validate()) Navigator.pop(context, parseMinor(_limit.text));
+        },
+        child: const Text('SET'),
+      ),
+    ],
   );
 }
