@@ -17,6 +17,7 @@ class DashboardScreen extends StatelessWidget {
       const _Banner(), // pinned: only the list below scrolls
       Expanded(
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), // room for the + button over the last row
           children: [
             _Hero(onViewAnalytics),

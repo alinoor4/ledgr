@@ -12,6 +12,7 @@ class WalletsScreen extends StatelessWidget {
   Widget build(BuildContext context) => Live(
     () => db.watchBalances(),
     (context, list) => ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [for (final b in list) WalletCard(b.wallet, b.balance)],
     ),

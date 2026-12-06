@@ -12,8 +12,9 @@ class BudgetsScreen extends StatelessWidget {
   Widget build(BuildContext context) => Live(
     () => db.watchBudgets(),
     (context, list) => list.isEmpty
-        ? const EmptyState(Icons.savings_outlined, 'No budgets yet.')
+        ? pullable(const EmptyState(Icons.savings_outlined, 'No budgets yet.'))
         : ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             children: [
               for (final b in list)
                 ListTile(

@@ -17,9 +17,10 @@ class AnalyticsScreen extends StatelessWidget {
       return db.watchSpend(from, to);
     },
     (context, spend) {
-      if (spend.isEmpty) return const EmptyState(Icons.bar_chart, 'No spending this month yet.');
+      if (spend.isEmpty) return pullable(const EmptyState(Icons.bar_chart, 'No spending this month yet.'));
       final total = spend.fold(0, (sum, s) => sum + s.total);
       return ListView(
+        physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
         padding: const EdgeInsets.all(16),
         children: [
           const Text('SPENT THIS MONTH', style: mutedStyle),

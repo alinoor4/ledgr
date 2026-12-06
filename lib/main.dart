@@ -24,7 +24,8 @@ class LedgrApp extends StatelessWidget {
   );
 }
 
-/// The five tabs. IndexedStack keeps each one alive, so a tab keeps its place when you switch.
+/// The four tabs, with Sync in the side drawer. IndexedStack keeps each tab alive, so a tab keeps its
+/// place when you switch. Pulling down on any of them runs the sync.
 class Home extends StatefulWidget {
   const Home({super.key});
 
@@ -40,22 +41,41 @@ class _HomeState extends State<Home> {
     appBar: AppBar(
       title: Text('LEDGR', style: AppTheme.heading.copyWith(letterSpacing: 2)),
       actions: [
-        IconButton(
-          onPressed: () => LockGate.lock(context),
-          icon: const Icon(Icons.lock_outline),
-          tooltip: 'Lock now',
-        ),
+        IconButton(onPressed: () => LockGate.lock(context), icon: const Icon(Icons.lock_outline), tooltip: 'Lock now'),
       ],
     ),
-    body: IndexedStack(
-      index: _tab,
-      children: [
-        DashboardScreen(onViewAnalytics: () => setState(() => _tab = 1)),
-        const AnalyticsScreen(),
-        const BudgetsScreen(),
-        const WalletsScreen(),
-        const SyncScreen(),
-      ],
+    drawer: Drawer(
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+              child: Text('LEDGR', style: AppTheme.heading.copyWith(letterSpacing: 2)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.sync),
+              title: const Text('Sync'),
+              onTap: () {
+                Navigator.pop(context); // close the drawer, then open the screen
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const SyncScreen()));
+              },
+            ),
+          ],
+        ),
+      ),
+    ),
+    body: RefreshIndicator(
+      onRefresh: () => runSync(context),
+      child: IndexedStack(
+        index: _tab,
+        children: [
+          DashboardScreen(onViewAnalytics: () => setState(() => _tab = 1)),
+          const AnalyticsScreen(),
+          const BudgetsScreen(),
+          const WalletsScreen(),
+        ],
+      ),
     ),
     floatingActionButton: _tab == 0
         ? FloatingActionButton(
@@ -88,7 +108,6 @@ class _HomeState extends State<Home> {
           selectedIcon: Icon(Icons.account_balance_wallet),
           label: 'Wallets',
         ),
-        NavigationDestination(icon: Icon(Icons.sync_outlined), selectedIcon: Icon(Icons.sync), label: 'Sync'),
       ],
     ),
   );

@@ -3,22 +3,55 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../categorise.dart';
 import '../db.dart';
 import '../money.dart';
 import '../widgets.dart';
 
-/// Add a transaction, or edit and delete [row]. The amount is typed on the phone's own number
-/// keyboard and read through parseMinor, so it is stored as integer paisa.
+/// What a message already tells us, to prefill the add form: a review item, or a pasted message.
+class Draft {
+  const Draft({
+    this.amountMinor,
+    this.debit = true,
+    this.walletId,
+    this.counterparty,
+    this.at,
+    this.rawText,
+    this.sourceRef,
+    this.reviewId,
+  });
+  final int? amountMinor;
+  final bool debit;
+  final int? walletId;
+  final String? counterparty;
+  final DateTime? at;
+  final String? rawText;
+
+  /// Set for an SMS taken from the review queue: saving under its ref means a later import skips it.
+  final String? sourceRef;
+
+  /// The review item to remove once the transaction is saved.
+  final int? reviewId;
+}
+
+/// Add a transaction (optionally prefilled from a [draft]), or edit and delete [row]. The amount
+/// is typed on the phone's own number keyboard and read through parseMinor, so it is stored as
+/// integer paisa.
 class EditScreen extends StatefulWidget {
-  const EditScreen({super.key, this.row});
+  const EditScreen({super.key, this.row, this.draft});
   final TxRow? row;
+  final Draft? draft;
 
   @override
   State<EditScreen> createState() => _EditScreenState();
 }
 
 class _EditScreenState extends State<EditScreen> {
-  late final _lookups = (db.select(db.wallets).get(), db.select(db.categories).get()).wait;
+  late final _lookups = (
+    db.select(db.wallets).get(),
+    db.select(db.categories).get(),
+    db.select(db.merchantCategories).get(),
+  ).wait;
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
@@ -31,16 +64,33 @@ class _EditScreenState extends State<EditScreen> {
           body: Center(child: snap.hasError ? Text('${snap.error}') : const CircularProgressIndicator()),
         );
       }
-      return _EditForm(row: widget.row, wallets: data.$1, categories: data.$2);
+      final names = {for (final c in data.$2) c.id: c.name};
+      return _EditForm(
+        row: widget.row,
+        draft: widget.draft,
+        wallets: data.$1,
+        categories: data.$2,
+        merchants: {for (final m in data.$3) m.merchant: names[m.categoryId]!},
+      );
     },
   );
 }
 
 class _EditForm extends StatefulWidget {
-  const _EditForm({required this.row, required this.wallets, required this.categories});
+  const _EditForm({
+    required this.row,
+    required this.draft,
+    required this.wallets,
+    required this.categories,
+    required this.merchants,
+  });
   final TxRow? row;
+  final Draft? draft;
   final List<Wallet> wallets;
   final List<Category> categories;
+
+  /// The user's "always use this category" choices: lowercase merchant → category name.
+  final Map<String, String> merchants;
 
   @override
   State<_EditForm> createState() => _EditFormState();
@@ -48,12 +98,34 @@ class _EditForm extends StatefulWidget {
 
 class _EditFormState extends State<_EditForm> {
   final _form = GlobalKey<FormState>();
-  late final _amount = TextEditingController(text: widget.row == null ? '' : _plain(widget.row!.tx.amountMinor));
+  late final _amount = TextEditingController(
+    text: widget.row != null
+        ? _plain(widget.row!.tx.amountMinor)
+        : widget.draft?.amountMinor == null
+        ? ''
+        : _plain(widget.draft!.amountMinor!),
+  );
   late final _note = TextEditingController(text: widget.row?.tx.note ?? '');
-  late bool _debit = widget.row?.tx.direction != 'credit';
-  late int _walletId = widget.row?.tx.walletId ?? widget.wallets.first.id;
-  late int _categoryId = widget.row?.tx.categoryId ?? _defaultCategory(_debit);
-  late DateTime _at = widget.row?.tx.occurredAt ?? DateTime.now();
+  late final String? _counterparty = widget.row?.tx.counterparty ?? widget.draft?.counterparty;
+  late bool _debit = widget.row != null ? widget.row!.tx.direction != 'credit' : widget.draft?.debit ?? true;
+  late int _walletId = widget.row?.tx.walletId ?? widget.draft?.walletId ?? widget.wallets.first.id;
+  late int _categoryId;
+  late final int _firstCategoryId; // to tell when the user changes it
+  late DateTime _at = widget.row?.tx.occurredAt ?? widget.draft?.at ?? DateTime.now();
+  bool _always = false; // "always use this category for <counterparty>"
+
+  @override
+  void initState() {
+    super.initState();
+    _categoryId = widget.row?.tx.categoryId ?? _suggestedCategory();
+    _firstCategoryId = _categoryId;
+  }
+
+  /// The user's own choice for this merchant, then the keywords, then Other (Income for money in).
+  int _suggestedCategory() {
+    final name = categoryName(_debit ? 'debit' : 'credit', widget.draft?.counterparty, widget.merchants);
+    return widget.categories.firstWhere((c) => c.name == name).id;
+  }
 
   @override
   void dispose() {
@@ -90,29 +162,52 @@ class _EditFormState extends State<_EditForm> {
     final direction = _debit ? 'debit' : 'credit';
     final minor = parseMinor(_amount.text)!;
     final row = widget.row;
+    final draft = widget.draft;
     if (row == null) {
-      await db.into(db.transactions).insert(
-        TransactionsCompanion.insert(
-          walletId: _walletId,
-          direction: direction,
-          amountMinor: minor,
-          categoryId: _categoryId,
-          occurredAt: _at,
-          source: 'manual',
-          note: Value(note.isEmpty ? null : note),
-        ),
-      );
+      // A draft from the review queue is saved under its SMS ref, so a later import skips it, and
+      // takes its review item with it, in one transaction.
+      await db.transaction(() async {
+        await db
+            .into(db.transactions)
+            .insert(
+              TransactionsCompanion.insert(
+                walletId: _walletId,
+                direction: direction,
+                amountMinor: minor,
+                categoryId: _categoryId,
+                occurredAt: _at,
+                source: draft?.sourceRef == null ? 'manual' : 'sms',
+                sourceRef: Value(draft?.sourceRef),
+                counterparty: Value(draft?.counterparty),
+                rawText: Value(draft?.rawText),
+                note: Value(note.isEmpty ? null : note),
+              ),
+            );
+        if (draft?.reviewId != null) {
+          await (db.delete(db.reviewItems)..where((r) => r.id.equals(draft!.reviewId!))).go();
+        }
+      });
     } else {
-      await db.update(db.transactions).replace(
-        row.tx.copyWith(
-          walletId: _walletId,
-          direction: direction,
-          amountMinor: minor,
-          categoryId: _categoryId,
-          occurredAt: _at,
-          note: Value(note.isEmpty ? null : note),
-        ),
-      );
+      await db
+          .update(db.transactions)
+          .replace(
+            row.tx.copyWith(
+              walletId: _walletId,
+              direction: direction,
+              amountMinor: minor,
+              categoryId: _categoryId,
+              occurredAt: _at,
+              note: Value(note.isEmpty ? null : note),
+            ),
+          );
+    }
+    final who = _counterparty;
+    if (_always && who != null) {
+      await db
+          .into(db.merchantCategories)
+          .insertOnConflictUpdate(
+            MerchantCategoriesCompanion.insert(merchant: who.toLowerCase(), categoryId: _categoryId),
+          );
     }
     if (mounted) Navigator.pop(context);
   }
@@ -165,7 +260,7 @@ class _EditFormState extends State<_EditForm> {
           const SizedBox(height: 20),
           TextFormField(
             controller: _amount,
-            autofocus: widget.row == null,
+            autofocus: widget.row == null && widget.draft?.amountMinor == null,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
             textAlign: TextAlign.end,
@@ -194,6 +289,14 @@ class _EditFormState extends State<_EditForm> {
             ],
             onChanged: (v) => setState(() => _categoryId = v!),
           ),
+          if (_counterparty != null && _categoryId != _firstCategoryId)
+            CheckboxListTile(
+              value: _always,
+              onChanged: (v) => setState(() => _always = v!),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              title: Text('Always use this category for "$_counterparty"'),
+            ),
           const SizedBox(height: 16),
           InkWell(
             onTap: _pickDate,

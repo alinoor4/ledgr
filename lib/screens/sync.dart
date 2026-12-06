@@ -1,41 +1,371 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../db.dart';
+import '../parser.dart';
+import '../sync.dart';
+import '../theme/app_colors.dart';
 import '../widgets.dart';
+import 'edit.dart';
 import 'sms_spike.dart';
 
-/// The review queue: messages LEDGR couldn't turn into a transaction. It fills from M2.
+bool _syncing = false;
+
+/// Pulling down on a tab and "Sync now" both end up here: ask for SMS access if LEDGR doesn't have
+/// it, sync, and say what happened. One run at a time.
+Future<void> runSync(BuildContext context) async {
+  if (_syncing) return;
+  _syncing = true;
+  final messenger = ScaffoldMessenger.of(context);
+  void say(String text, {SnackBarAction? action}) => messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text), action: action));
+  try {
+    if (!await Permission.sms.isGranted) {
+      if (!context.mounted || !await _explain(context)) return;
+      final status = await Permission.sms.request();
+      if (!status.isGranted) {
+        say(
+          status.isPermanentlyDenied ? 'SMS access is off for LEDGR.' : 'SMS access was not allowed.',
+          action: status.isPermanentlyDenied
+              ? const SnackBarAction(label: 'SETTINGS', onPressed: openAppSettings)
+              : null,
+        );
+        return;
+      }
+    }
+    if (!context.mounted) return;
+    final result = await syncSms(
+      db,
+      askHistory: () => _askHistory(context),
+      askSenders: (senders) => _askSenders(context, senders),
+    );
+    say(result.summary);
+  } catch (e) {
+    say('Sync failed: $e'); // never a message text: errors here come from Android or the database
+  } finally {
+    _syncing = false;
+  }
+}
+
+/// The one plain paragraph the plan asks for, before Android's own permission dialog.
+Future<bool> _explain(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Read your wallet SMS?'),
+        content: const Text(
+          'LEDGR reads the text only of SMS from senders you\'ve approved, and the filter runs inside '
+          'Android\'s own query. For any other sender it learns only the ID, and only when a message '
+          'mentions a transfer, so it can ask you first.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('NOT NOW')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('CONTINUE')),
+        ],
+      ),
+    ) ??
+    false;
+
+Future<bool> _askHistory(BuildContext context) async {
+  if (!context.mounted) throw StateError('Sync was interrupted');
+  return await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          title: const Text('Import the last 6 months?'),
+          content: const Text(
+            'LEDGR can read your older wallet messages once, so Analytics has history from day one. '
+            'Otherwise it starts from now.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ONLY NEW')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('IMPORT')),
+          ],
+        ),
+      ) ??
+      false;
+}
+
+Future<List<SenderChoice>> _askSenders(BuildContext context, List<String> senders) async {
+  final wallets = await db.select(db.wallets).get();
+  if (!context.mounted) throw StateError('Sync was interrupted');
+  return (await showDialog<List<SenderChoice>>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _SenderPrompt(senders, wallets),
+  ))!;
+}
+
+/// The first-time prompt (plan M2): one dialog for every new sender found together, which can't be
+/// dismissed until each one is answered.
+class _SenderPrompt extends StatefulWidget {
+  const _SenderPrompt(this.senders, this.wallets);
+  final List<String> senders;
+  final List<Wallet> wallets;
+
+  @override
+  State<_SenderPrompt> createState() => _SenderPromptState();
+}
+
+class _SenderPromptState extends State<_SenderPrompt> {
+  static const _newWallet = -1;
+  final _track = <String, bool>{}; // sender → answer; missing until answered
+  final _wallet = <String, int>{}; // sender → wallet id, or _newWallet
+  late final _names = {for (final s in widget.senders) s: TextEditingController(text: s)};
+
+  @override
+  void dispose() {
+    for (final c in _names.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  List<SenderChoice> _choices() => [
+    for (final s in widget.senders)
+      if (_track[s]! && (_wallet[s] ?? _newWallet) != _newWallet)
+        SenderChoice(s, walletId: _wallet[s])
+      else if (_track[s]!)
+        SenderChoice(s, newWalletName: _names[s]!.text.trim().isEmpty ? s : _names[s]!.text.trim())
+      else
+        SenderChoice(s),
+  ];
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    child: AlertDialog(
+      title: Text(
+        widget.senders.length == 1
+            ? '"${widget.senders.first}" sent a message about a transfer'
+            : 'Some senders sent messages about a transfer',
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Text(
+              'Track a sender to add its transfers to your ledger. If you ignore it, LEDGR never asks about it again.',
+              style: mutedStyle,
+            ),
+            for (final s in widget.senders) ...[
+              const Divider(height: 28),
+              Text(s, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 8),
+              SegmentedButton<bool>(
+                emptySelectionAllowed: true,
+                segments: const [
+                  ButtonSegment(value: true, label: Text('TRACK')),
+                  ButtonSegment(value: false, label: Text('IGNORE')),
+                ],
+                selected: {if (_track[s] != null) _track[s]!},
+                onSelectionChanged: (v) => setState(() => v.isEmpty ? _track.remove(s) : _track[s] = v.first),
+              ),
+              if (_track[s] == true) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  initialValue: _wallet[s] ?? _newWallet,
+                  decoration: const InputDecoration(labelText: 'Wallet'),
+                  items: [
+                    const DropdownMenuItem(value: _newWallet, child: Text('New wallet')),
+                    for (final w in widget.wallets) DropdownMenuItem(value: w.id, child: Text(w.name)),
+                  ],
+                  onChanged: (v) => setState(() => _wallet[s] = v!),
+                ),
+                if ((_wallet[s] ?? _newWallet) == _newWallet) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _names[s],
+                    decoration: const InputDecoration(labelText: 'Wallet name'),
+                  ),
+                ],
+              ],
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: widget.senders.every(_track.containsKey) ? () => Navigator.pop(context, _choices()) : null,
+          child: const Text('DONE'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Sync now, paste a message, and the review queue. Opened from the side drawer.
 class SyncScreen extends StatelessWidget {
   const SyncScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      // The M0 spike, for running on the second phone. Debug builds only; deleted with the spike in M2.
-      if (kDebugMode)
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Sync')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
         ListTile(
-          leading: const Icon(Icons.bug_report_outlined),
-          title: const Text('SMS spike (M0, debug builds only)'),
-          subtitle: const Text('Lists sender IDs and saves a sender\'s messages to a file', style: mutedStyle),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SmsSpikeScreen())),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.sync),
+          title: const Text('Sync now'),
+          subtitle: const Text('Pulling down on any tab does the same', style: mutedStyle),
+          onTap: () => runSync(context),
         ),
-      Expanded(
-        child: Live(
+        const _PasteBox(),
+        SectionTitle(
+          'Needs a look',
+          action: TextButton(onPressed: () => _retry(context), child: const Text('Retry all')),
+        ),
+        Live(
           () => db.watchReview(),
           (context, items) => items.isEmpty
               ? const EmptyState(Icons.inbox_outlined, 'Nothing to review.\nMessages LEDGR can\'t read wait here.')
-              : ListView(
-                  children: [
-                    for (final i in items)
-                      ListTile(
-                        title: Text(i.sender),
-                        subtitle: Text(i.body, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                ),
+              : Column(children: [for (final i in items) _ReviewTile(i)]),
         ),
+        // The M0 spike, for running on the second phone. Debug builds only; deleted once Meezan (8079)
+        // and the second phone are exported.
+        if (kDebugMode)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('SMS spike (M0, debug builds only)'),
+            subtitle: const Text('Lists sender IDs and saves a sender\'s messages to a file', style: mutedStyle),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SmsSpikeScreen())),
+          ),
+      ],
+    ),
+  );
+
+  Future<void> _retry(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final r = await retryReview(db);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(r.added == 0 ? 'Nothing could be read yet' : '${r.added} added')));
+  }
+}
+
+/// A message LEDGR couldn't read: tap to add it by hand with the amount filled in, or ignore it.
+class _ReviewTile extends StatelessWidget {
+  const _ReviewTile(this.item);
+  final ReviewItem item;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(top: 8),
+    elevation: 0,
+    color: AppColors.card,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: const BorderSide(color: AppColors.border),
+    ),
+    child: ListTile(
+      onTap: () async {
+        final walletId = await _walletFor(item.sender);
+        if (!context.mounted) return;
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => EditScreen(
+              draft: Draft(
+                amountMinor: findAmount(item.body),
+                debit: !_looksLikeCredit(item.body),
+                walletId: walletId,
+                at: item.receivedAt,
+                rawText: item.body,
+                sourceRef: item.sourceRef,
+                reviewId: item.id,
+              ),
+            ),
+          ),
+        );
+      },
+      title: Text('${item.sender} · ${whenLabel(item.receivedAt)}'),
+      subtitle: Text(item.body, maxLines: 4, overflow: TextOverflow.ellipsis, style: mutedStyle),
+      trailing: IconButton(
+        icon: const Icon(Icons.close),
+        tooltip: 'Ignore',
+        onPressed: () => (db.delete(db.reviewItems)..where((r) => r.id.equals(item.id))).go(),
       ),
+    ),
+  );
+}
+
+/// The wallet a sender's messages belong to: its provider's wallet, or the one chosen at the prompt.
+Future<int?> _walletFor(String sender) async {
+  final p = providerFor(sender);
+  if (p != null) {
+    return (await (db.select(db.wallets)..where((w) => w.provider.equals(p.key))).getSingleOrNull())?.id;
+  }
+  return (await (db.select(db.senders)..where((s) => s.address.equals(sender))).getSingleOrNull())?.walletId;
+}
+
+bool _looksLikeCredit(String text) => RegExp(r'received|credited', caseSensitive: false).hasMatch(text);
+
+/// "Paste a message": runs every provider's templates on the text and opens the add form prefilled.
+class _PasteBox extends StatefulWidget {
+  const _PasteBox();
+
+  @override
+  State<_PasteBox> createState() => _PasteBoxState();
+}
+
+class _PasteBoxState extends State<_PasteBox> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    final text = _text.text.trim();
+    if (text.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String s) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(s)));
+
+    Draft? draft;
+    for (final p in providers) {
+      final r = parse(p, text);
+      if (r == null) continue;
+      if (r.kind == 'ignore') return say('LEDGR would ignore that message: a promo, an OTP or a declined payment.');
+      draft = Draft(
+        amountMinor: r.amountMinor,
+        debit: r.kind == 'debit',
+        walletId: await _walletFor(p.senders.first),
+        counterparty: r.counterparty,
+        at: DateTime.now(),
+        rawText: text,
+      );
+      break;
+    }
+    final amount = findAmount(text);
+    if (draft == null && amount == null) return say('No amount found in that text.');
+    draft ??= Draft(amountMinor: amount, debit: !_looksLikeCredit(text), at: DateTime.now(), rawText: text);
+    if (!mounted) return;
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => EditScreen(draft: draft)));
+    _text.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.end,
+    children: [
+      const SizedBox(height: 8),
+      TextField(
+        controller: _text,
+        maxLines: 4,
+        minLines: 2,
+        decoration: const InputDecoration(labelText: 'Paste a message', hintText: 'Rs 500 sent to …'),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton(onPressed: _read, child: const Text('READ IT')),
     ],
   );
 }

@@ -80,6 +80,14 @@ class EmptyState extends StatelessWidget {
   );
 }
 
+/// Lets a short body (an empty state) be pulled down to sync: a RefreshIndicator only reacts to a scrollable.
+Widget pullable(Widget child) => LayoutBuilder(
+  builder: (context, box) => SingleChildScrollView(
+    physics: const AlwaysScrollableScrollPhysics(),
+    child: SizedBox(height: box.maxHeight, child: child),
+  ),
+);
+
 /// A yellow heading with a thin rule under it, and an optional action at the right.
 class SectionTitle extends StatelessWidget {
   const SectionTitle(this.text, {super.key, this.action});

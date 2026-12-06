@@ -12,12 +12,12 @@ import org.json.JSONArray
 
 class MainActivity : FlutterFragmentActivity() {   // local_auth needs a FragmentActivity
 
+    private val debuggable get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Release only: FLAG_SECURE also blacks out screenshots, recordings and screen mirroring.
-        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        if (!debuggable) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -28,9 +28,13 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
                     "readSms" -> result.success(readSms(
                         call.argument<Number>("afterMs")!!.toLong(),
                         call.argument<List<String>>("senders")!!))
-                    // M0 spike only: delete these two with lib/screens/sms_spike.dart in M2.
-                    "smsSenders" -> result.success(smsSenders())
-                    "dumpSms" -> {
+                    "newSenders" -> result.success(newSenders(
+                        call.argument<Number>("afterMs")!!.toLong(),
+                        call.argument<List<String>>("known")!!))
+                    // M0 spike only: delete these two with lib/screens/sms_spike.dart once Meezan (8079)
+                    // and the second phone are exported. Debug builds only, so a release build can't list senders.
+                    "smsSenders" -> if (debuggable) result.success(smsSenders()) else result.notImplemented()
+                    "dumpSms" -> if (!debuggable) result.notImplemented() else {
                         val sender = call.argument<String>("sender")!!
                         // App-specific external storage: other apps can't read it on Android 11+,
                         // and `adb pull` copies it byte for byte from any shell.
@@ -61,6 +65,26 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
                 "body" to c.getString(2), "date" to c.getLong(3))
         }
         return out
+    }
+
+    // Addresses outside `known` that sent a message about a transfer since afterMs: an amount ("Rs"
+    // or "PKR") and a transfer word. The matching runs inside Android's query and only `address`
+    // comes back, so no message text reaches LEDGR. The addresses go in as `?` arguments, never
+    // into the SQL text. The patterns are constants: GLOB is case-sensitive, LIKE is not.
+    private fun newSenders(afterMs: Long, known: List<String>): List<String> {
+        val amount = "(body GLOB '*Rs[ .0-9]*' OR body GLOB '*PKR*')"
+        val words = listOf("transfer", "received", "sent", "debited", "credited")
+            .joinToString(" OR ") { "body LIKE '%$it%'" }
+        val notKnown = if (known.isEmpty()) "" else " AND address NOT IN (${known.joinToString(",") { "?" }})"
+        val out = linkedSetOf<String>()
+        contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI, arrayOf("address"),
+            "date > ?$notKnown AND $amount AND ($words)",
+            arrayOf(afterMs.toString()) + known, null
+        )?.use { c ->
+            while (c.moveToNext()) c.getString(0)?.let { out += it }
+        }
+        return out.toList()
     }
 
     // Spike only: every sender address in the inbox with its message count, so you can copy each

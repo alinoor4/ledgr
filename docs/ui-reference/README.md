@@ -7,7 +7,7 @@ What the M1 and M3 screens start from, and where each look comes from. The scree
 | `assignment2-dashboard/` | Our own Assignment-2 dashboard (from the assignment PDF; the source code is lost) |
 | `mymoney-free/` | MyMoney, free: [Play Store listing](https://play.google.com/store/apps/details?id=com.raha.app.mymoney.free). Offline expense tracker, 1M+ installs, updated Aug 1, 2026 |
 | `mymoney-pro/` | MyMoney Pro: [listing](https://play.google.com/store/apps/details?id=com.raha.app.mymoney.pro). $4.99, 10K+ installs. Adds themes, passcode, more icons, a smart widget and 3-month, 6-month and yearly views |
-| `mymoney-pro-phone/` | 24 screenshots of MyMoney Pro 5.3 running on a phone (Dec 5, 2026), sorted into `onboarding/`, `menu/`, `analysis/` and `categories/`. They show what the listings leave out: first run, the drawer, preferences, all five Analysis charts and the category editor |
+| `mymoney-pro-phone/` | 31 screenshots of MyMoney Pro 5.3 running on a phone (Dec 5–6, 2026), sorted into `onboarding/`, `menu/`, `analysis/`, `categories/`, `add-record/`, `budgets/` and `accounts/`. They show what the listings leave out: first run, the drawer, preferences, all five Analysis charts, the category editor, and the Add record, Set budget and Add account screens |
 
 Both apps are by the same developer, and the screenshots belong to them, so every `mymoney-*` folder is git-ignored: they exist only on the laptop that saved them. The first two come from the store listings (8 per app, collected Dec 5, 2026; re-save them from the listings on another machine); nothing was taken apart. `mymoney-pro-phone/` is our own screenshots of the installed app, and it also shows account names and amounts typed into that phone, a second reason it never goes in the repo. Pro's other four store screenshots repeat the free app's Records, Budgets, Add and Categories screens in a light theme with a purple tab bar, so they are not saved.
 
@@ -30,7 +30,7 @@ So keep `AppColors` and take the layout only. `5-analysis-dark.png` is the dark 
 Take from MyMoney what each screen contains and how the screens connect. Make the look LEDGR's own, starting with the icons:
 
 - **Icons.** Not MyMoney's: they are flat badges (a solid disc, a white glyph, a diagonal two-tone shade), some 80 of them in the picker, and they are its developer's artwork. Use Material icons (`Icons.*`) the way Assignment 2 already does: a flat round disc, one glyph, no shading ([3-activity.png](assignment2-dashboard/3-activity.png)). The eight seeded categories (plan Section 3): Food `restaurant`, Transport `directions_car`, Bills `receipt_long`, Shopping `shopping_bag`, Mobile `smartphone`, Transfers `swap_horiz`, Income `work`, Other `category`. Disc colours follow Assignment 2 (red Food, purple Transport, green Income, dark grey Bills); pick the rest from the same family, not MyMoney's rainbow. Store the icon as a text key in `categories.icon` and look it up in a `const` map to `Icons.*`: building an `IconData` from a stored number fails the release build's icon tree-shaking. Wallet tiles stay Assignment 2's rounded squares, one colour per provider.
-- **Name and words.** LEDGR in the theme's font, no script wordmark. Tab names are ours (Dashboard, Analytics, Budgets, Wallets, Sync). Write the copy for what LEDGR does: it reads your messages, so no "add your expenses" prompts.
+- **Name and words.** LEDGR in the theme's font, no script wordmark. Tab names are MyMoney's, with Wallets for Accounts (decided Dec 6): Records, Analysis, Budgets, Wallets, Categories. Sync is in the side drawer. Write the copy for what LEDGR does: it reads your messages, so no "add your expenses" prompts.
 - **Layout.** Change it wherever LEDGR's data differs: rows carry merchant, wallet chip and source icon; balances carry "as of". Where a screenshot and our needs disagree, our needs win.
 - **Features.** Only what the plan has. "Leave out" lists what MyMoney has and LEDGR doesn't.
 
@@ -40,23 +40,23 @@ Take from MyMoney what each screen contains and how the screens connect. Make th
 - **Period bar:** `‹  January, 2021  ›` with a filter icon at the right. A month on Records and Budgets, a week on Analysis. This is the plan's month picker: one `MonthBar` widget.
 - **Summary strip:** three columns, a small-caps label over an amount: EXPENSE (red), INCOME (green), TOTAL (green). Accounts and Categories swap it for `[ All Accounts $9,096.28 ]` over EXPENSE SO FAR | INCOME SO FAR. On long screens (Analysis) the app bar and period bar scroll away and the strip stays pinned at the top ([analysis/3](mymoney-pro-phone/analysis/3-expense-flow-scrolled.jpg)).
 - **"+" button:** bottom right, above the tab bar. It covers the last row's amount, so leave bottom padding on every list.
-- **Tab bar:** five tabs, icon over label, the active one highlighted. MyMoney has Records · Analysis · Budgets · Accounts · Categories. LEDGR keeps Dashboard · Analytics · Budgets · Wallets · Sync.
+- **Tab bar:** five tabs, icon over label, the active one highlighted. MyMoney has Records · Analysis · Budgets · Accounts · Categories. LEDGR uses the same five, with Wallets for Accounts (decided Dec 6); Sync is in the side drawer.
 
 ## Screens
 
-### Records → `transactions` (the dashboard's Recent Activity uses the same row)
+### Records → `records` (replaces the Dashboard tab, decided Dec 6)
 [1-records.png](mymoney-free/1-records.png)
 - Period bar and summary strip on top, then rows grouped by day. Day header: `Jan 03, Sunday`, bold, with a rule under it.
 - Row: round coloured category icon, title, amount right-aligned (red with a minus for expenses). Under the title, a small chip with the account's icon and name. A hairline between rows that starts after the icon.
-- For LEDGR: title = the merchant, second line = category, source icon (SMS, email, manual) and the wallet chip, as in our Assignment-2 Recent Activity. One `TransactionTile` for both screens.
+- For LEDGR: title = the merchant, second line = category, source icon (SMS, email, manual) and the wallet chip, as in our Assignment-2 Recent Activity. One `TransactionTile` for every list. The Dashboard's other pieces move: its `[ All Wallets … ]` banner and wallet cards go to Wallets, and its "Automatic. Private." card becomes this tab's empty state.
 
 ### Add / edit → `edit`
-[4-add-record.png](mymoney-free/4-add-record.png)
+[4-add-record.png](mymoney-free/4-add-record.png), and on a phone [the screen](mymoney-pro-phone/add-record/1-add-record.jpg), [the date picker](mymoney-pro-phone/add-record/2-date-picker.jpg), [the time picker as a clock](mymoney-pro-phone/add-record/3-time-clock.jpg) and [typed](mymoney-pro-phone/add-record/4-time-type-in.jpg)
 - Full screen, no tab bar. `✕ CANCEL` top left, `✓ SAVE` top right.
 - Type switch `INCOME | EXPENSE | TRANSFER`: the selected one has a tick and dark text, the others are muted.
-- Two outlined buttons side by side, labelled Account and Category (icon + name). Tapping opens a picker (not shown in the listing).
+- Two outlined buttons side by side, each with its label above (Account, Category) and an icon and a name inside, which repeats the label until you choose. Tapping opens a picker (not shown in the listing or the phone shots).
 - A large multi-line note field. Then the amount: very large, right-aligned, with a backspace icon at its right.
-- A 4 × 4 keypad: an operator column (`+ − × ÷`, tinted), the digits, `.` and `=`. The last row holds the date and the time, each tappable.
+- A 4 × 4 keypad: an operator column (`+ − × ÷`, tinted), the digits, `.` and `=`. The last row holds the date and the time, each tappable: the stock Material date picker (a month grid, `CANCEL` / `OK`) and time picker (a clock dial, with a keyboard icon that switches to typing the hour, minute and AM/PM). `showDatePicker` and `showTimePicker`, themed by `AppTheme`, are enough.
 - For LEDGR: this form is also what the review queue and "Paste a message" open, prefilled. Use two types (expense, income): in the plan Transfers is a category, not a type. The amount ends up as integer paisa, so read it with `parseMinor`. Build the digits, `.` and backspace first; `+ − × ÷ =` need an expression evaluator, so add them last or skip them.
 
 ### Analysis → `analytics`
@@ -69,16 +69,18 @@ Take from MyMoney what each screen contains and how the screens connect. Make th
 - Beyond the plan: the two-chip row suits the Wallets cards (spent and received this month, one `GROUP BY wallet` query). The calendar and the account bar chart are not planned; skip them unless M3 finishes early.
 
 ### Budgets → `budgets`
-[3-budgets.png](mymoney-free/3-budgets.png)
+[3-budgets.png](mymoney-free/3-budgets.png), and the set-budget dialog on a phone: [1-set-budget.jpg](mymoney-pro-phone/budgets/1-set-budget.jpg)
 - Month bar, then TOTAL BUDGET | TOTAL SPENT (spent in red).
 - "Budgeted categories: Jan, 2021": one card per category with the icon, name, a `…` menu and the lines Limit / Spent / Remaining. A green flag at the right shows the limit, and a full-width progress bar sits below. The bar is green while under the limit and fades to red near the end. When the limit is passed it turns all red, Spent goes red, and "*Limit exceeded" appears under it.
 - "Not budgeted this month": icon, name and an outlined `SET BUDGET` button.
-- For LEDGR: the plan has one limit per category, the same every month, so skip the "(Jan, 2021)" label; the month bar changes only Spent. Use the plan's colour steps at 80% and 100% instead of the gradient.
+- **Set budget dialog:** opened by `SET BUDGET`: the category (icon and name in an outlined box), a `Limit` field with a number keyboard, the line `Month: December, 2026`, then `CANCEL` and `SET`.
+- For LEDGR: the plan has one limit per category, the same every month, so skip the "(Jan, 2021)" label and the dialog's `Month:` line; the month bar changes only Spent. Use the plan's colour steps at 80% and 100% instead of the gradient.
 
 ### Accounts → `wallets`
-[7-accounts.png](mymoney-free/7-accounts.png)
+[7-accounts.png](mymoney-free/7-accounts.png), and the add dialog on a phone: [1-add-account.jpg](mymoney-pro-phone/accounts/1-add-account.jpg)
 - The `[ All Accounts … ]` banner and strip, a heading "Accounts", then cards: rounded outline, tinted fill, a square icon tile, the name, "Balance:" in green, a `…` menu. An outlined `ADD NEW ACCOUNT` button sits under the list.
-- For LEDGR: this is our Assignment-2 Wallets list (a coloured tile per provider). Add "as of <date>" to each balance, since it is the balance quoted in the wallet's latest message. Tapping a card opens that wallet's transactions. Wallets are created from messages, so skip ADD NEW ACCOUNT unless you want manual wallets.
+- **Add new account dialog:** `Initial amount` (with the note "Initial amount will not be reflected in analysis"), `Name`, an `Icon` row of five (cash, card, piggy bank, Mastercard, VISA), then `CANCEL` and `SAVE`.
+- For LEDGR: this is our Assignment-2 Wallets list (a coloured tile per provider). Add "as of <date>" to each balance, since it is the balance quoted in the wallet's latest message. Tapping a card opens that wallet's transactions. Wallets are created from messages, so skip ADD NEW ACCOUNT unless you want manual wallets. If you do, copy the dialog above: its Initial amount is our `openingBalanceMinor`, which stays out of the income and expense totals the same way.
 
 ### Menu → the app bar's menu icon
 [drawer](mymoney-pro-phone/menu/1-drawer.jpg), [preferences](mymoney-pro-phone/menu/2-preferences.jpg)
@@ -91,10 +93,10 @@ Take from MyMoney what each screen contains and how the screens connect. Make th
 - A full-screen wizard: a title, one choice, an `(i)` note under it, `BACK` bottom left and `NEXT >` bottom right (`START >` on the step with the Terms & Privacy line). Steps: a currency list, a usage-statistics switch, a reminder switch. Then a "Learn the basics" dialog (`SKIP` / `OK`, "2/3") over the empty Records screen. `3-pro-migration.jpg` is a free-to-Pro import spinner: ignore it.
 - For LEDGR: PKR only, so no currency step; no reminder, since the ledger fills itself. **No usage-statistics step either: LEDGR collects nothing, so that screen can say so.** What the plan needs instead (M2): the one-paragraph SMS permission screen and "Import the last 6 months?". Use the wizard's layout for both. Skip the tutorial overlay; the empty states do that job.
 
-### Category editor → not planned
-[with keyboard](mymoney-pro-phone/categories/icons-1-keyboard.jpg), and the rest of its icon picker in [mymoney-pro-phone/categories/](mymoney-pro-phone/categories/) (`icons-1` to `icons-9`)
-- A dialog over the Categories tab (behind it: "Income categories" and "Expense categories" headings, a row per category with its disc, name and a `…` menu): a `Name` field, an `Icon` grid of two rows of five that scrolls sideways (the chosen icon gets a highlighted square; the last page is plain colour discs), then outlined `CANCEL` and `SAVE`.
-- For LEDGR: the plan seeds eight categories and learns merchants, so there is no editor and no picker. The pictures are only a list of what people want icons for (food, rent, health, education, travel...); choose ours from the Material set (see "A base, not a copy"). If renaming categories is added later, copy this dialog's shape.
+### Categories tab and editor → `categories` (M3, decided Dec 6)
+[edit, with keyboard](mymoney-pro-phone/categories/icons-1-keyboard.jpg), [add](mymoney-pro-phone/categories/add-category.jpg), and the rest of its icon picker in [mymoney-pro-phone/categories/](mymoney-pro-phone/categories/) (`icons-1` to `icons-9`)
+- A dialog over the Categories tab (behind it: "Income categories" and "Expense categories" headings, a row per category with its disc, name and a `…` menu): in Add only, a `Type:` switch (`INCOME | EXPENSE`), then a `Name` field, an `Icon` grid of two rows of five that scrolls sideways (the chosen icon gets a highlighted square; the last page is plain colour discs), then outlined `CANCEL` and `SAVE`.
+- For LEDGR (the tab itself is [8-categories.png](mymoney-free/8-categories.png)): one list under the `[ All Wallets … ]` banner, not Income and Expense (LEDGR keeps the direction on the transaction, so no schema change and no `Type:` switch in the dialog), each row with this month's total, and the + button. The eight seeded categories can be renamed but not deleted. Icons come from the Material set: extend `categoryStyles` by about a dozen (rent, health, education, travel...) and choose from those in the dialog, not from the pictures' badges (see "A base, not a copy"). Below the list, a "Learned merchants" section (merchant → category, a delete icon each): the only way to undo "Always use this category". Plan M3 has the details.
 
 ## Leave out
 
@@ -103,7 +105,6 @@ Take from MyMoney what each screen contains and how the screens connect. Make th
 | Themes ([2-themes.png](mymoney-pro/2-themes.png)) | Plan v2 is dark only |
 | Passcode pad ([3-passcode.png](mymoney-pro/3-passcode.png)) | M1 uses `local_auth` with the phone's own PIN or pattern |
 | Home-screen widgets ([4-widgets.png](mymoney-pro/4-widgets.png)) | Not in the plan, and they need their own native code |
-| Categories tab ([8-categories.png](mymoney-free/8-categories.png)) | The plan seeds the categories and learns merchants; editing categories is not planned |
 | Transfer type on Add | In the plan, Transfers is a category that is left out of the totals |
 | 3-month, 6-month and yearly views, backup and restore | Not in the plan |
 | Usage-statistics and crash-report opt-in ([onboarding/2](mymoney-pro-phone/onboarding/2-usage-stats.jpg)) | LEDGR collects nothing and ships no analytics or crash-reporting package |
@@ -114,4 +115,4 @@ Take from MyMoney what each screen contains and how the screens connect. Make th
 
 ## Still not shown anywhere
 
-The account and category pickers on Add, filter, search, a record's detail view, the `…` menus and Budgets' set-budget dialog. (The drawer, preferences, first run and category editor are now in `mymoney-pro-phone/`.) To add the rest, screenshot the installed app into a new folder under `mymoney-pro-phone/`.
+The account and category pickers on Add, filter, search, a record's detail view and the `…` menus. (The drawer, preferences, first run, category editor, Add record screen with its date and time pickers, Set budget dialog and Add account dialog are now in `mymoney-pro-phone/`.) To add the rest, screenshot the installed app into a new folder under `mymoney-pro-phone/`.

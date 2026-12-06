@@ -1,0 +1,146 @@
+import 'money.dart';
+
+// Appendix C of the plan. Every pattern below was written against the layouts of real messages
+// (digits and names hidden), never from memory. A provider with no templates sends its messages
+// to the review queue until its messages have been exported and templates written.
+
+class Template {
+  Template(this.id, this.kind, String pattern) : re = RegExp(pattern, caseSensitive: false);
+  final String id;
+  final String kind; // 'debit' | 'credit' | 'ignore'
+  final RegExp re; // named groups: amount (debit and credit), counterparty and fee (optional)
+}
+
+class Provider {
+  Provider(this.key, this.name, this.senders, this.templates, {String? balance})
+    : balance = balance == null ? null : RegExp(balance, caseSensitive: false);
+  final String key; // stored in wallets.provider
+  final String name; // the wallet's name
+  final List<String> senders; // exact SMS addresses, as seen in an inbox
+  final List<Template> templates; // tried in order
+  final RegExp? balance; // named group: balance
+}
+
+class Parsed {
+  const Parsed(this.kind, this.amountMinor, {this.counterparty, this.balanceMinor});
+  final String kind; // 'debit' | 'credit' | 'ignore'
+  final int amountMinor;
+  final String? counterparty;
+  final int? balanceMinor;
+}
+
+/// null: no template matched (the message goes to review if it mentions an amount).
+/// kind 'ignore': a promo or a failed payment, dropped.
+Parsed? parse(Provider p, String body) {
+  final text = body.replaceAll(RegExp(r'\s+'), ' ').trim();
+  for (final t in p.templates) {
+    final m = t.re.firstMatch(text);
+    if (m == null) continue;
+    if (t.kind == 'ignore') return const Parsed('ignore', 0);
+    // Throws if the template has no `amount` group, so the corpus test catches it.
+    final amount = parseMinor(m.namedGroup('amount')!);
+    if (amount == null) continue;
+    // A fee leaves the wallet too, so the debit is the principal plus the fee.
+    final fee = m.groupNames.contains('fee') ? parseMinor(m.namedGroup('fee') ?? '') ?? 0 : 0;
+    final bal = p.balance?.firstMatch(text)?.namedGroup('balance');
+    return Parsed(
+      t.kind,
+      amount + fee,
+      counterparty: m.groupNames.contains('counterparty') ? m.namedGroup('counterparty')?.trim() : null,
+      balanceMinor: bal == null ? null : parseMinor(bal),
+    );
+  }
+  return null;
+}
+
+// Every Meezan message opens with the amount ("PKR 1,250.00 sent to …"), so a template is the rest.
+String _pkr(String rest) => r'^pkr (?<amount>[\d,]+(?:\.\d+)?) ' + rest;
+
+/// Wallets LEDGR can read.
+final providers = [
+  Provider(
+    'mashreq',
+    'Mashreq NEO',
+    ['8025'],
+    [
+      // Ignores first: a declined purchase says "purchase/cash withdrawal of PKR …", which the card template must not see.
+      Template('mn.declined', 'ignore', r'debit card ending with \d+ has been declined'),
+      Template('mn.otp', 'ignore', r'^the otp is \d+ for '), // a card OTP: the purchase comes in its own message
+      Template(
+        'mn.raast',
+        'debit',
+        r'pkr (?<amount>[\d,]+(?:\.\d+)?) with pkr (?<fee>[\d,]+(?:\.\d+)?) fee sent from \S+ to (?<counterparty>.+?) \*+\d+(?: .*?)? via raast',
+      ),
+      Template('mn.received', 'credit', r'^dear customer, pkr (?<amount>[\d,]+(?:\.\d+)?) was received in '),
+      // PKR only: a USD purchase has no rupee figure, so it must stay unmatched and go to review.
+      Template(
+        'mn.card',
+        'debit',
+        r'debit card ending \d+ for pkr (?<amount>[\d,]+(?:\.\d+)?) at (?<counterparty>.+?),',
+      ),
+    ],
+  ),
+  Provider(
+    'meezan',
+    'Meezan',
+    ['8079'],
+    [
+      // A card OTP quotes "PKR n" but moves no money: the purchase comes in its own message.
+      Template('mz.otp', 'ignore', r'^your \S+ transaction otp is \d+ '),
+      Template('mz.raast', 'debit', _pkr(r'sent to (?<counterparty>.+?) \S+ as raast payment from your ac# ')),
+      // Before mz.sent, which matches these messages too but would drop the fee.
+      Template(
+        'mz.sent.fee',
+        'debit',
+        _pkr(r'sent to (?<counterparty>.+?) from (?:your )?a/c \S+ of .+? fee: rs\.?\s*(?<fee>[\d,]+(?:\.\d+)?)'),
+      ),
+      Template('mz.sent.ac', 'debit', _pkr(r'sent to (?<counterparty>.+?) ac# \S+ payment from your ac# ')),
+      Template('mz.sent', 'debit', _pkr(r'sent to (?<counterparty>.+?) from (?:your )?a/c ')),
+      Template('mz.card', 'debit', _pkr(r'charged at (?<counterparty>.+?) as internet purchase')),
+      Template('mz.debited', 'debit', _pkr(r'has been debited at ')),
+      Template(
+        'mz.raast.in',
+        'credit',
+        _pkr(r'received from (?<counterparty>.+?) ac# .+? as raast payment to your ac# '),
+      ),
+      Template('mz.received', 'credit', _pkr(r'received from (?<counterparty>.+?) to a/c ')),
+      // A reversal gives back an earlier debit, so it is a credit like the bank's own credits.
+      Template('mz.credited', 'credit', _pkr(r'is (?:credited as|reversed into) ')),
+    ],
+  ),
+  Provider(
+    'jazzcash',
+    'JazzCash',
+    ['JazzCash'],
+    [
+      // Only the two promos seen so far. Anything else from this sender that mentions an amount goes to review.
+      Template('jc.promo.open', 'ignore', r'^jazzcash account abhi open karein'),
+      Template('jc.promo.load', 'ignore', r'^jazzcash se load & bundle'),
+    ],
+  ),
+];
+
+/// Senders LEDGR never tracks: network promos and SIM-balance notices, and `7220`, a bank the user
+/// chose to skip. Known, so they never trigger the first-time prompt, and never read, so their text
+/// never reaches the app.
+const ignoredSenders = ['Jazz', 'JAZZ OFFER', '7220'];
+
+Provider? providerFor(String sender) {
+  for (final p in providers) {
+    if (p.senders.contains(sender)) return p;
+  }
+  return null;
+}
+
+// "Rs", "Rs." or "PKR" before a number. \b keeps words that merely end in "rs" ("yours 5") out.
+final _rupees = RegExp(r'\b(?:rs\.?|pkr)\s*,?\s*(\d[\d,]*(?:\.\d{1,2})?)', caseSensitive: false);
+final _foreign = RegExp(r'\b(?:usd|eur|gbp|aed|sar)\s*\.?\s*\d', caseSensitive: false);
+
+/// The first rupee amount in [body], in paisa. A foreign amount is not read: it would be wrong.
+int? findAmount(String body) {
+  final m = _rupees.firstMatch(body);
+  return m == null ? null : parseMinor(m[1]!);
+}
+
+/// Whether an unmatched message is worth a look in the review queue.
+bool mentionsAmount(String body) => _rupees.hasMatch(body) || _foreign.hasMatch(body);
