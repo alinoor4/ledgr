@@ -7,15 +7,21 @@ import 'parser.dart';
 
 const _native = MethodChannel('ledgr/native');
 
-/// One SMS as Android hands it over.
+/// One SMS as Android hands it over, or one wallet notification from the listener's queue.
 class Sms {
-  const Sms(this.ref, this.sender, this.body, this.date);
+  const Sms(this.ref, this.sender, this.body, this.date, {this.source = 'sms'});
 
-  /// `<_id>:<date>`: Android doesn't promise an _id is never reused, so the date is part of it.
+  /// `<_id>:<date>`: Android doesn't promise an _id is never reused, so the date is part of it. For
+  /// a notification, its key and post time.
   final String ref;
+
+  /// The SMS address, or for a notification the app's package name.
   final String sender;
   final String body;
   final DateTime date;
+
+  /// 'sms' or 'notif': with [ref], the unique key of what is stored.
+  final String source;
 }
 
 /// What an import did, for the line under the pull-down.
@@ -61,7 +67,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
           .into(db.reviewItems)
           .insertReturningOrNull(
             ReviewItemsCompanion.insert(
-              source: 'sms',
+              source: m.source,
               sourceRef: m.ref,
               sender: m.sender,
               body: m.body,
@@ -81,7 +87,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
               amountMinor: r.amountMinor,
               categoryId: ids[categoryName(r.kind, r.counterparty, merchants)] ?? ids['Other']!,
               occurredAt: m.date,
-              source: 'sms',
+              source: m.source,
               // The bank's own id when it sends one, so a payment it texts twice is one row. The
               // direction is in the key because a reversal carries the TID of the payment it undoes.
               sourceRef: Value(r.ref == null ? m.ref : '${p.key}:${r.kind}:${r.ref}'),
@@ -125,7 +131,7 @@ Future<int> _providerWallet(AppDatabase db, Provider p) async {
 Future<Imported> retryReview(AppDatabase db) => db.transaction(() async {
   final items = await db.select(db.reviewItems).get();
   await db.delete(db.reviewItems).go();
-  return importMessages(db, [for (final i in items) Sms(i.sourceRef, i.sender, i.body, i.receivedAt)]);
+  return importMessages(db, [for (final i in items) Sms(i.sourceRef, i.sender, i.body, i.receivedAt, source: i.source)]);
 });
 
 /// The user's answer for one new sender: track it into an existing wallet or a new one, or ignore it.
@@ -147,15 +153,53 @@ Future<DateTime?> _cursor(AppDatabase db) async {
 
 Future<Imported>? _running;
 
-/// Reads the SMS of the wallets LEDGR knows, imports them, then asks about any new sender. Only one
-/// runs at a time: a pull-down and the Sync screen can overlap, and the second caller gets the first's result.
+/// Reads the SMS of the wallets LEDGR knows, imports them, asks about any new sender, then imports
+/// the wallet notifications the listener has queued. Only one runs at a time: a pull-down and the
+/// Sync screen can overlap, and the second caller gets the first's result.
 /// [askHistory] is the first-run question "Import the last 6 months?"; [askSenders] is the
 /// first-time prompt and must come back with an answer for every sender.
 Future<Imported> syncSms(
   AppDatabase db, {
   required Future<bool> Function() askHistory,
   required Future<List<SenderChoice>> Function(List<String> senders) askSenders,
-}) => _running ??= _sync(db, askHistory, askSenders).whenComplete(() => _running = null);
+}) => _running ??= _syncAll(db, askHistory, askSenders).whenComplete(() => _running = null);
+
+// Outside _sync, which returns early whenever no new sender turned up (nearly every time).
+Future<Imported> _syncAll(
+  AppDatabase db,
+  Future<bool> Function() askHistory,
+  Future<List<SenderChoice>> Function(List<String> senders) askSenders,
+) async {
+  final out = await _sync(db, askHistory, askSenders);
+  out.add(await _drainNotifs(db));
+  return out;
+}
+
+/// Imports what the notification listener queued, then tells it to drop those lines. A crash between
+/// the two imports them again next time, and the unique (source, sourceRef) index absorbs that.
+Future<Imported> _drainNotifs(AppDatabase db) async {
+  final rows = await _native.invokeListMethod<Map>('readNotifs') ?? [];
+  if (rows.isEmpty) return Imported();
+  final out = await importMessages(db, [
+    for (final r in rows)
+      if (r['package'] != null) // a line that didn't parse comes back as an empty map
+        Sms(
+          '${r['key']}:${r['time']}',
+          r['package'] as String,
+          [r['title'], r['text']].whereType<String>().where((s) => s.isNotEmpty).join('\n'),
+          DateTime.fromMillisecondsSinceEpoch(r['time'] as int),
+          source: 'notif',
+        ),
+  ]);
+  await _native.invokeMethod('ackNotifs', {'count': rows.length});
+  return out;
+}
+
+/// Is LEDGR on Android's list of apps allowed to read notifications? The NayaPay channel needs it.
+Future<bool> notifAccess() async => await _native.invokeMethod<bool>('notifAccess') ?? false;
+
+/// Opens Android's notification-access page: only the user can switch it on.
+Future<void> openNotifAccess() => _native.invokeMethod('openNotifAccess');
 
 Future<Imported> _sync(
   AppDatabase db,
@@ -169,7 +213,8 @@ Future<Imported> _sync(
   // Wallet senders are read. Ignored ones (null wallet) and the network promo senders are only
   // "known", so their text never reaches the app.
   final read = [
-    for (final p in providers) ...p.senders,
+    for (final p in providers)
+      if (p.channel == 'sms') ...p.senders,
     for (final s in answered)
       if (s.walletId != null) s.address,
   ];

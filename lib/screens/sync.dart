@@ -213,6 +213,7 @@ class SyncScreen extends StatelessWidget {
           subtitle: const Text('Pulling down on any tab does the same', style: mutedStyle),
           onTap: () => runSync(context),
         ),
+        const _NotifAccess(),
         const _PasteBox(),
         SectionTitle(
           'Needs a look',
@@ -235,6 +236,56 @@ class SyncScreen extends StatelessWidget {
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(r.added == 0 ? 'Nothing could be read yet' : '${r.added} added')));
   }
+}
+
+/// Where the NayaPay channel stands. Only the user can switch notification access on, on Android's own
+/// page; this tile opens it and looks again when the user comes back.
+class _NotifAccess extends StatefulWidget {
+  const _NotifAccess();
+
+  @override
+  State<_NotifAccess> createState() => _NotifAccessState();
+}
+
+class _NotifAccessState extends State<_NotifAccess> with WidgetsBindingObserver {
+  bool _on = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _check();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  Future<void> _check() async {
+    final on = await notifAccess();
+    if (mounted) setState(() => _on = on);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    isThreeLine: true,
+    leading: const Icon(Icons.notifications_outlined),
+    title: Text('Notification access: ${_on ? 'on' : 'off'}'),
+    subtitle: const Text(
+      'NayaPay payments arrive as notifications. Android warns that this access covers every app\'s; '
+      'LEDGR keeps only NayaPay\'s and drops the rest before reading them.',
+      style: mutedStyle,
+    ),
+    trailing: TextButton(onPressed: openNotifAccess, child: Text(_on ? 'MANAGE' : 'TURN ON')),
+  );
 }
 
 /// A message LEDGR couldn't read: tap to add it by hand with the amount filled in, or ignore it.
@@ -263,6 +314,7 @@ class _ReviewTile extends StatelessWidget {
                 at: item.receivedAt,
                 rawText: item.body,
                 sourceRef: item.sourceRef,
+                source: item.source,
                 reviewId: item.id,
               ),
             ),

@@ -12,13 +12,14 @@ class Template {
 }
 
 class Provider {
-  Provider(this.key, this.name, this.senders, this.templates, {String? balance, String? ref})
+  Provider(this.key, this.name, this.senders, this.templates, {String? balance, String? ref, this.channel = 'sms'})
     : balance = balance == null ? null : RegExp(balance, caseSensitive: false),
       ref = ref == null ? null : RegExp(ref, caseSensitive: false);
   final String key; // stored in wallets.provider
   final String name; // the wallet's name
-  final List<String> senders; // exact SMS addresses, as seen in an inbox
+  final List<String> senders; // exact SMS addresses, as seen in an inbox (app package names for 'notif')
   final List<Template> templates; // tried in order
+  final String channel; // 'sms' (read from the inbox) or 'notif' (drained from the listener's queue)
   final RegExp? balance; // named group: balance
   // Named group: ref, the bank's own id for a payment. A bank that sends one payment twice has one,
   // and importMessages stores a payment once per ref. shortcut: a message without it (the pattern
@@ -127,6 +128,15 @@ final providers = [
       Template('jc.promo.open', 'ignore', r'^jazzcash account abhi open karein'),
       Template('jc.promo.load', 'ignore', r'^jazzcash se load & bundle'),
     ],
+  ),
+  Provider(
+    'nayapay',
+    'NayaPay',
+    ['com.nayapay.app'],
+    // No template yet: until real notifications have been seen, each one that mentions an amount
+    // waits in the review queue (plan M4).
+    [],
+    channel: 'notif',
   ),
 ];
 

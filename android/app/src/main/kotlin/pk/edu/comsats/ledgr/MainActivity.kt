@@ -1,13 +1,18 @@
 package pk.edu.comsats.ledgr
 
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import android.provider.Settings
 import android.provider.Telephony
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import org.json.JSONException
+import org.json.JSONObject
 
 class MainActivity : FlutterFragmentActivity() {   // local_auth needs a FragmentActivity
 
@@ -50,6 +55,16 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
                         call.argument<Number>("afterMs")!!.toLong(),
                         call.argument<List<String>>("known")!!))
                     "takeShare" -> { result.success(share); share = null }
+                    "notifAccess" -> result.success(notifAccess())
+                    "openNotifAccess" -> {
+                        startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
+                        result.success(null)
+                    }
+                    "readNotifs" -> result.success(readNotifs())
+                    "ackNotifs" -> {
+                        ackNotifs(call.argument<Number>("count")!!.toInt())
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -92,5 +107,36 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
             while (c.moveToNext()) c.getString(0)?.let { out += it }
         }
         return out.toList()
+    }
+
+    // Whether the user has switched LEDGR on under Android's notification access.
+    private fun notifAccess(): Boolean =
+        Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+            ?.split(":")?.any { ComponentName.unflattenFromString(it)?.packageName == packageName } == true
+
+    // The queued wallet notifications, oldest first: one entry per line of the queue file, so
+    // ackNotifs(n) can drop exactly the n lines handed over. A line that doesn't parse comes back as
+    // an empty map, which Dart skips; it must not block the lines behind it.
+    private fun readNotifs(): List<Map<String, Any?>> {
+        val file = NotifListener.queueFile(this)
+        if (!file.exists()) return emptyList()
+        return file.readLines().map { line ->
+            try {
+                val o = JSONObject(line)
+                mapOf("package" to o.getString("package"), "key" to o.getString("key"),
+                    "time" to o.getLong("time"), "title" to o.getString("title"), "text" to o.getString("text"))
+            } catch (e: JSONException) {
+                emptyMap()
+            }
+        }
+    }
+
+    // Drops the first [count] lines, the ones Dart has stored; lines the listener added since stay.
+    private fun ackNotifs(count: Int) {
+        val file = NotifListener.queueFile(this)
+        if (!file.exists()) return
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(file.readLines().drop(count).joinToString("") { "$it\n" })
+        tmp.renameTo(file) // one step: a crash can't leave half a queue
     }
 }

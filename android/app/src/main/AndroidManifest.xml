@@ -34,6 +34,17 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+        <!-- Wallet notifications (M4). Only the system can bind it, and it does so only after the user
+             allows LEDGR under Android's notification access. -->
+        <service
+            android:name=".NotifListener"
+            android:exported="true"
+            android:label="LEDGR"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

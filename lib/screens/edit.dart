@@ -19,6 +19,7 @@ class Draft {
     this.rawText,
     this.note,
     this.sourceRef,
+    this.source = 'sms',
     this.reviewId,
   });
   final int? amountMinor;
@@ -31,8 +32,11 @@ class Draft {
   /// The note to start with: the subject of an email shared with LEDGR.
   final String? note;
 
-  /// Set for an SMS taken from the review queue: saving under its ref means a later import skips it.
+  /// Set for a message taken from the review queue: saving under its ref means a later import skips it.
   final String? sourceRef;
+
+  /// Where that message came from ('sms' or 'notif'): the other half of its unique key.
+  final String source;
 
   /// The review item to remove once the transaction is saved.
   final int? reviewId;
@@ -170,7 +174,7 @@ class _EditFormState extends State<_EditForm> {
                 amountMinor: minor,
                 categoryId: _categoryId,
                 occurredAt: _at,
-                source: draft?.sourceRef == null ? 'manual' : 'sms',
+                source: draft?.sourceRef == null ? 'manual' : draft!.source,
                 sourceRef: Value(draft?.sourceRef),
                 counterparty: Value(draft?.counterparty),
                 rawText: Value(draft?.rawText),

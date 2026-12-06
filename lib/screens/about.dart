@@ -30,11 +30,20 @@ class AboutScreen extends StatelessWidget {
           'Text you share to LEDGR from another app, such as an emailed receipt, only when you share it. '
           'It fills in the add form, and nothing is saved until you press Save.',
         ),
+        _para(
+          'Notifications from NayaPay, only if you turn on notification access for LEDGR. Android words that '
+          'as access to every app\'s notifications, and LEDGR is handed all of them, but it checks which app '
+          'posted each one first and reads nothing from any app except NayaPay.',
+        ),
         _para('It does not read your contacts, calls, photos, email or what is on your screen.'),
         const SectionTitle('Where it goes'),
         _para(
           'The ledger is encrypted with a key that stays in this phone\'s Keystore. It is not backed up, '
           'and LEDGR has no internet permission, so it cannot send anything.',
+        ),
+        _para(
+          'A NayaPay notification waits as plain text in LEDGR\'s private storage until the next sync, then '
+          'moves into the encrypted ledger.',
         ),
         _para(
           'Two things leave the phone, and only when you send them from the share sheet: an export of your '

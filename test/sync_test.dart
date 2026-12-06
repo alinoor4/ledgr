@@ -190,6 +190,7 @@ void main() {
           final known = (call.arguments as Map)['known'] as List;
           return ['0300111', '0300222'].where((a) => !known.contains(a)).toList();
         }
+        if (call.method != 'readSms') return <Object?>[]; // the notification queue is empty
         final senders = (call.arguments as Map)['senders'] as List;
         return senders.contains('0300111')
             ? [
@@ -217,6 +218,36 @@ void main() {
       await syncSms(d, askHistory: () async => fail('asked twice'), askSenders: noPrompt);
       final read = calls.firstWhere((c) => c.method == 'readSms').arguments as Map;
       expect(read['senders'], ['8025', '8079', 'JazzCash', '0300111'], reason: 'an ignored sender is never read');
+    });
+
+    test('queued wallet notifications are imported with their source, once, and then dropped from the queue', () async {
+      final queue = [
+        {
+          'package': 'com.nayapay.app',
+          'key': '0|com.nayapay.app|7|null|10201',
+          'time': 1700000000000,
+          'title': 'Payment sent',
+          'text': 'Rs 500 sent to a friend',
+        },
+        <String, Object?>{}, // a queue line that didn't parse
+      ];
+      kotlin = (call) => call.method == 'readNotifs' ? queue : <Object?>[]; // no new SMS sender: the early return
+      Future<Imported> sync() => syncSms(d, askHistory: () async => false, askSenders: noPrompt);
+
+      expect((await sync()).review, 1);
+      final item = (await d.select(d.reviewItems).get()).single;
+      expect((item.source, item.sender, item.body), ('notif', 'com.nayapay.app', 'Payment sent\nRs 500 sent to a friend'));
+      expect((calls.lastWhere((c) => c.method == 'ackNotifs').arguments as Map)['count'], 2);
+      expect((calls.firstWhere((c) => c.method == 'readSms').arguments as Map)['senders'], isNot(contains('com.nayapay.app')));
+      expect((await d.select(d.wallets).get()).map((w) => w.name), contains('NayaPay'));
+
+      // The ack never reached Android (a crash): the same lines come back and add nothing.
+      expect((await sync()).review, 0);
+      expect(await d.select(d.reviewItems).get(), hasLength(1));
+
+      // Retry all keeps the source: it is half of the item's unique key.
+      await retryReview(d);
+      expect((await d.select(d.reviewItems).get()).single.source, 'notif');
     });
 
     test('overlapping calls share one run', () async {
