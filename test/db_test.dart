@@ -16,14 +16,14 @@ void main() {
   Future<int> categoryId(String name) async =>
       (await d.select(d.categories).get()).firstWhere((c) => c.name == name).id;
 
-  Future<void> add(String direction, int minor, String category, {String? ref}) async =>
+  Future<void> add(String direction, int minor, String category, {String? ref, DateTime? at}) async =>
       d.into(d.transactions).insert(
         TransactionsCompanion.insert(
           walletId: 1,
           direction: direction,
           amountMinor: minor,
           categoryId: await categoryId(category),
-          occurredAt: DateTime(2026, 12, 5, 12),
+          occurredAt: at ?? DateTime(2026, 12, 5, 12),
           source: ref == null ? 'manual' : 'sms',
           sourceRef: ref == null ? const Value.absent() : Value(ref),
         ),
@@ -96,6 +96,14 @@ void main() {
     );
     final rows = await d.watchTx().first;
     expect([for (final r in rows) (r.tx.amountMinor, r.category.name, r.wallet.name)], [(900, 'Income', 'Cash'), (100, 'Food', 'Cash')]);
-    expect(await d.watchTx(limit: 1).first, hasLength(1));
+  });
+
+  test('a month is [from, to): its first instant is in, the next month\'s first instant is out', () async {
+    await add('debit', 1, 'Food', at: DateTime(2026, 11, 30, 23, 59));
+    await add('debit', 2, 'Food', at: _from);
+    await add('debit', 3, 'Food', at: DateTime(2026, 12, 31, 23, 59));
+    await add('debit', 4, 'Food', at: _to);
+    expect([for (final r in await d.watchTx(from: _from, to: _to).first) r.tx.amountMinor], [3, 2]);
+    expect(await d.watchTx().first, hasLength(4));
   });
 }

@@ -13,7 +13,7 @@ class AnalyticsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Live(
     () {
-      final (from, to) = thisMonth();
+      final (from, to) = monthRange(DateTime.now());
       return db.watchSpend(from, to);
     },
     (context, spend) {

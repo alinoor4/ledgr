@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'screens/analytics.dart';
 import 'screens/budgets.dart';
-import 'screens/dashboard.dart';
 import 'screens/edit.dart';
 import 'screens/lock.dart';
+import 'screens/records.dart';
 import 'screens/sync.dart';
 import 'screens/wallets.dart';
 import 'theme/app_theme.dart';
@@ -69,12 +69,7 @@ class _HomeState extends State<Home> {
       onRefresh: () => runSync(context),
       child: IndexedStack(
         index: _tab,
-        children: [
-          DashboardScreen(onViewAnalytics: () => setState(() => _tab = 1)),
-          const AnalyticsScreen(),
-          const BudgetsScreen(),
-          const WalletsScreen(),
-        ],
+        children: [const RecordsScreen(), const AnalyticsScreen(), const BudgetsScreen(), const WalletsScreen()],
       ),
     ),
     floatingActionButton: _tab == 0
@@ -89,14 +84,14 @@ class _HomeState extends State<Home> {
       onDestinationSelected: (i) => setState(() => _tab = i),
       destinations: const [
         NavigationDestination(
-          icon: Icon(Icons.dashboard_outlined),
-          selectedIcon: Icon(Icons.dashboard),
-          label: 'Dashboard',
+          icon: Icon(Icons.list_alt_outlined),
+          selectedIcon: Icon(Icons.list_alt),
+          label: 'Records',
         ),
         NavigationDestination(
           icon: Icon(Icons.pie_chart_outline),
           selectedIcon: Icon(Icons.pie_chart),
-          label: 'Analytics',
+          label: 'Analysis',
         ),
         NavigationDestination(
           icon: Icon(Icons.calculate_outlined),

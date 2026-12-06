@@ -142,14 +142,15 @@ class AppDatabase extends _$AppDatabase {
   // Every stream below re-fires when a table it reads changes. For customSelect that only works
   // because readsFrom names the tables, so keep it in step with the SQL.
 
-  /// Newest first, with each row's category and wallet; [walletId] and [limit] are optional.
-  Stream<List<TxRow>> watchTx({int? walletId, int? limit}) {
+  /// Newest first, with each row's category and wallet; [walletId] and the range [from, to) are optional.
+  Stream<List<TxRow>> watchTx({int? walletId, DateTime? from, DateTime? to}) {
     final q = select(transactions).join([
       innerJoin(categories, categories.id.equalsExp(transactions.categoryId)),
       innerJoin(wallets, wallets.id.equalsExp(transactions.walletId)),
     ])..orderBy([OrderingTerm.desc(transactions.occurredAt), OrderingTerm.desc(transactions.id)]);
     if (walletId != null) q.where(transactions.walletId.equals(walletId));
-    if (limit != null) q.limit(limit);
+    if (from != null) q.where(transactions.occurredAt.isBiggerOrEqualValue(from));
+    if (to != null) q.where(transactions.occurredAt.isSmallerThanValue(to));
     return q.watch().map(
       (rows) => [for (final r in rows) TxRow(r.readTable(transactions), r.readTable(categories), r.readTable(wallets))],
     );

@@ -4,7 +4,7 @@ import 'package:intl/intl.dart';
 import 'db.dart';
 import 'money.dart';
 import 'screens/edit.dart';
-import 'screens/transactions.dart';
+import 'screens/records.dart';
 import 'theme/app_colors.dart';
 import 'theme/category_icons.dart';
 
@@ -41,11 +41,8 @@ class _LiveState<T> extends State<Live<T>> {
   );
 }
 
-/// The month containing now, as [start, next month's start).
-(DateTime, DateTime) thisMonth() {
-  final now = DateTime.now();
-  return (DateTime(now.year, now.month), DateTime(now.year, now.month + 1));
-}
+/// The month containing [day], as [start, next month's start).
+(DateTime, DateTime) monthRange(DateTime day) => (DateTime(day.year, day.month), DateTime(day.year, day.month + 1));
 
 bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
@@ -105,6 +102,97 @@ class SectionTitle extends StatelessWidget {
           ?action,
         ],
       ),
+    ),
+  );
+}
+
+/// `‹  December, 2026  ›`. The screen keeps the month and rebuilds on [onChanged]; Records uses it
+/// now, Budgets and Analysis next.
+class MonthBar extends StatelessWidget {
+  const MonthBar(this.month, this.onChanged, {super.key});
+  final DateTime month; // any day in it
+  final ValueChanged<DateTime> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      IconButton(
+        onPressed: () => onChanged(DateTime(month.year, month.month - 1)),
+        icon: const Icon(Icons.chevron_left),
+        tooltip: 'Previous month',
+      ),
+      // A fixed width, so the arrows stay put as the month's name gets longer or shorter.
+      SizedBox(
+        width: 168,
+        child: Text(
+          DateFormat('MMMM, yyyy').format(month),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+      ),
+      IconButton(
+        onPressed: () => onChanged(DateTime(month.year, month.month + 1)),
+        icon: const Icon(Icons.chevron_right),
+        tooltip: 'Next month',
+      ),
+    ],
+  );
+}
+
+/// A small label over an amount: one column of a summary strip.
+class Figure extends StatelessWidget {
+  const Figure(this.label, this.minor, this.color, {super.key});
+  final String label;
+  final int minor;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Text(label, style: Theme.of(context).textTheme.labelSmall),
+      const SizedBox(height: 4),
+      Text(
+        formatMinor(minor),
+        style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+    ],
+  );
+}
+
+/// `[ All Wallets Rs … ]` over this month's expense and income, in the app bar's colour. Transfers
+/// are left out of both figures.
+class AllWalletsBanner extends StatelessWidget {
+  const AllWalletsBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    color: AppColors.appBar,
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    child: Column(
+      children: [
+        Live(
+          () => db.watchBalances(),
+          (context, list) => Text(
+            '[ All Wallets ${formatMinor(list.fold(0, (sum, b) => sum + b.balance))} ]',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Live(
+          () {
+            final (from, to) = monthRange(DateTime.now());
+            return db.watchTotals(from, to);
+          },
+          (context, t) => Row(
+            children: [
+              Expanded(child: Figure('EXPENSE SO FAR', t.expense, AppColors.expense)),
+              Expanded(child: Figure('INCOME SO FAR', t.income, AppColors.income)),
+            ],
+          ),
+        ),
+      ],
     ),
   );
 }
