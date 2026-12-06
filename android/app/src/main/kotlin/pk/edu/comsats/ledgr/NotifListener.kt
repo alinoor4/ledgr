@@ -16,6 +16,15 @@ import org.json.JSONObject
  */
 class NotifListener : NotificationListenerService() {
 
+    // Whether Android has connected this service in this process: MainActivity asks (reconnectListener).
+    override fun onListenerConnected() {
+        connected = true
+    }
+
+    override fun onListenerDisconnected() {
+        connected = false
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName !in WALLET_APPS) return
         if ((sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return // repeats its children
@@ -36,6 +45,9 @@ class NotifListener : NotificationListenerService() {
     }
 
     companion object {
+        @Volatile var connected = false
+            private set
+
         // The 'notif' providers in parser.dart (NayaPay, JazzCash, Meezan, Mashreq NEO), kept in step by hand: this
         // service runs without Dart. shortcut: SadaPay's package id isn't known yet (plan, Section 4); add it once seen.
         private val WALLET_APPS = setOf(

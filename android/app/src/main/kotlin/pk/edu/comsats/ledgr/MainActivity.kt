@@ -3,9 +3,11 @@ package pk.edu.comsats.ledgr
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
 import android.provider.Telephony
+import android.service.notification.NotificationListenerService
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -32,6 +34,11 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         keepShare(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reconnectListener()
     }
 
     // The text of a plain-text share, and its subject when the sender gave one.
@@ -113,6 +120,22 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
     private fun notifAccess(): Boolean =
         Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
             ?.split(":")?.any { ComponentName.unflattenFromString(it)?.packageName == packageName } == true
+
+    // Some phones (the Infinix: "AutoStart Limit") won't start a stopped LEDGR just to reconnect its listener,
+    // so after an update or a kill it stays disconnected while access still says "on". LEDGR is running now, so
+    // make Android try again: requestRebind is the documented call, and switching the component off and on is
+    // the fallback, because it sends a package-changed broadcast and Android binds every allowed listener that
+    // isn't bound. Both only bind what the user has allowed. DONT_KILL_APP is what stops the switch from killing
+    // this process.
+    private fun reconnectListener() {
+        if (NotifListener.connected || !notifAccess()) return
+        val listener = ComponentName(this, NotifListener::class.java)
+        NotificationListenerService.requestRebind(listener)
+        packageManager.setComponentEnabledSetting(
+            listener, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+        packageManager.setComponentEnabledSetting(
+            listener, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP)
+    }
 
     // The queued wallet notifications, oldest first: one entry per line of the queue file, so
     // ackNotifs(n) can drop exactly the n lines handed over. A line that doesn't parse comes back as
