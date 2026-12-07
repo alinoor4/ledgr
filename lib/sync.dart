@@ -56,9 +56,11 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
   final ids = {for (final c in categories) c.name: c.id};
   final names = {for (final c in categories) c.id: c.name};
   final merchants = {for (final m in await db.select(db.merchantCategories).get()) m.merchant: names[m.categoryId]!};
-  for (final m in msgs) {
-    final p = providerFor(m.sender);
-    final r = p == null ? null : parse(p, m.body);
+  for (final msg in msgs) {
+    final p = providerFor(msg.sender);
+    final r = p == null ? null : parse(p, msg.body);
+    // A receipt on screen may be an old one opened again: the date written on it is when its payment happened.
+    final m = r?.at == null ? msg : Sms(msg.ref, msg.sender, msg.body, r!.at!, source: msg.source);
     if (r?.kind == 'ignore') {
       out.ignored++;
     } else if (p == null || r == null) {
@@ -123,6 +125,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
       if (row == null) continue;
       out.added++;
       out.confirmed += await _retire(db, p, m, r);
+      await _selfTransfer(db, row);
     }
   }
   if (cursorTo != null) {
@@ -147,15 +150,16 @@ Future<int> _providerWallet(AppDatabase db, Provider p) async {
 // A payment can be read off the screen, texted and notified, and it is still one payment. The user's rule (Dec 6):
 // the screen is the record, then the text, then the notification, each lower one only counter-checking (_rank). Read
 // with what LEDGR can do today, that means: a payment already in the ledger is not added again from another source; a
-// message a template reads goes into the ledger and retires the others waiting in review (a review item can't, and no
-// screen has a template yet); and between unread ones the rank decides, the lower one being dropped or retired. Same
-// wallet, direction and amount, close in time.
+// message a template reads goes into the ledger and retires the others waiting in review (a review item can't; only
+// JazzCash's receipt has a screen template so far); and between unread ones the rank decides, the lower one being
+// dropped or retired. Same wallet, direction and amount, close in time.
 // shortcut: 10 minutes is a guess, and a text later than that is stored as a second payment, so one of the two is
 // ignored by hand; check it once real notifications show how long the texts take. Others: a debit with a fee is
 // stored as principal plus fee, so a notification quoting the principal alone isn't matched; one stored row stands for
 // every later message of its amount in the window, so a second identical payment within it shows up only through its
 // own text (texts of the same source are never matched; marking a matched row needs a column: with the next schema
-// change); and a screen read is compared by the first rupee amount on it, which may be a balance.
+// change); and an unread screen is compared by the first rupee amount on it, which may be a balance, or miss its paisa
+// when they stand in a view of their own.
 const _samePayment = Duration(minutes: 10);
 
 /// Highest first: which source is the record when two report one payment.
@@ -184,8 +188,8 @@ Future<ReviewItem?> _waiting(AppDatabase db, String source, Provider p, _Payment
   return items.where((i) => providerFor(i.sender)?.key == p.key && _payment(null, i.body) == pay).firstOrNull;
 }
 
-/// Whether [m] adds nothing: another source's message for its payment is already in the ledger, or no template read
-/// [m] and a source ranked above it waits in review with the payment.
+/// Whether [m] adds nothing: another source's message for its payment is already in the ledger (that row takes the
+/// name [m] gives if it has none), or no template read [m] and a source ranked above it waits in review with the payment.
 Future<bool> _outranked(AppDatabase db, Provider p, int walletId, Sms m, Parsed? r) async {
   final pay = _payment(r, m.body);
   if (pay == null) return false;
@@ -201,12 +205,47 @@ Future<bool> _outranked(AppDatabase db, Provider p, int walletId, Sms m, Parsed?
             )
             ..limit(1))
           .getSingleOrNull();
-  if (stored != null) return true;
+  if (stored != null) {
+    // A notification stored first may name no one where the receipt does: keep the name, a transfer may hang on it.
+    if (stored.counterparty == null && r?.counterparty != null) {
+      final named = stored.copyWith(counterparty: Value(r!.counterparty));
+      await db.update(db.transactions).replace(named);
+      await _selfTransfer(db, named);
+    }
+    return true;
+  }
   if (r != null) return false;
   for (final s in _rank.takeWhile((s) => s != m.source)) {
     if (await _waiting(db, s, p, pay, m.date) != null) return true;
   }
   return false;
+}
+
+/// The user's rule (Dec 7): when the sender's name and the receiver's are the same, it is a transfer, not income or
+/// expense. A message names only the other side, so that is a payment out to a name from one wallet and a payment in
+/// from the same name to another, for one amount, close in time: both move to Transfers, which the totals leave out.
+/// shortcut: a transfer with a fee doesn't pair (the debit holds the fee), and neither does one whose other wallet LEDGR
+/// doesn't read; the user moves those by hand, upgrade with a "your name" setting if that keeps happening.
+Future<void> _selfTransfer(AppDatabase db, Tx t) async {
+  final name = t.counterparty?.toLowerCase();
+  if (name == null) return;
+  final mirror =
+      await (db.select(db.transactions)
+            ..where(
+              (o) =>
+                  o.walletId.equals(t.walletId).not() &
+                  o.direction.equals(t.direction == 'debit' ? 'credit' : 'debit') &
+                  o.amountMinor.equals(t.amountMinor) &
+                  o.counterparty.lower().equals(name) &
+                  o.occurredAt.isBetweenValues(t.occurredAt.subtract(_samePayment), t.occurredAt.add(_samePayment)),
+            )
+            ..limit(1))
+          .getSingleOrNull();
+  if (mirror == null) return;
+  final transfers = await (db.select(db.categories)..where((c) => c.name.equals('Transfers'))).getSingle();
+  await (db.update(
+    db.transactions,
+  )..where((o) => o.id.isIn([t.id, mirror.id]))).write(TransactionsCompanion(categoryId: Value(transfers.id)));
 }
 
 /// After [m] is stored: deletes the review item waiting for the same payment from each source [m] beats, every other

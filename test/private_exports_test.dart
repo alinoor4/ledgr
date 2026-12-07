@@ -52,4 +52,54 @@ void main() {
       });
     }
   }, skip: files.isEmpty ? 'no exports in private/' : null);
+
+  // Copies of the listener's queue (one JSON line per notification or screen), read as _drainNotifs reads them.
+  final queues = [
+    if (Directory('private').existsSync())
+      for (final f in Directory('private').listSync(recursive: true))
+        if (f is File && f.path.endsWith('.jsonl')) f,
+  ];
+
+  test('how the parser reads the queued notifications and screens', () {
+    for (final f in queues) {
+      // ignore: avoid_print
+      print(f.uri.pathSegments.last);
+      final read = <({String key, Parsed r})>[];
+      for (final (i, line) in f.readAsLinesSync().indexed) {
+        final Map o;
+        try {
+          o = jsonDecode(line) as Map;
+        } on FormatException {
+          // ignore: avoid_print
+          print('  ${i + 1}: half-written, skipped'); // a copy taken mid-write
+          continue;
+        }
+        final body = [o['title'], o['text']].whereType<String>().where((s) => s.isNotEmpty).join('\n');
+        final p = providerFor(o['package'] as String);
+        final r = p == null ? null : parse(p, body);
+        final at = DateTime.fromMillisecondsSinceEpoch(o['time'] as int);
+        if (r != null && r.kind != 'ignore') read.add((key: p!.key, r: r));
+        // ignore: avoid_print
+        print(
+          '  ${i + 1}: ${o['source']} ${p?.key} → ${r?.kind ?? (mentionsAmount(body) ? 'review' : 'dropped')}'
+          '${r == null ? '' : ', amount = first figure: ${r.amountMinor == findAmount(body)}, '
+                    'named: ${r.counterparty != null}, own date minus queue time: ${r.at?.difference(at).inMinutes} min'}',
+        );
+      }
+      // A payment out to a name and one in from the same name, in two wallets: the user moving their own money.
+      final pairs = [
+        for (final a in read)
+          for (final b in read)
+            if (a.r.kind == 'debit' &&
+                b.r.kind == 'credit' &&
+                a.key != b.key &&
+                a.r.amountMinor == b.r.amountMinor &&
+                a.r.counterparty != null &&
+                a.r.counterparty!.toLowerCase() == b.r.counterparty?.toLowerCase())
+              1,
+      ];
+      // ignore: avoid_print
+      print('  same name out of one wallet and into another: ${pairs.length}');
+    }
+  }, skip: queues.isEmpty ? 'no queue copies in private/' : null);
 }

@@ -8,7 +8,7 @@ class Template {
   Template(this.id, this.kind, String pattern) : re = RegExp(pattern, caseSensitive: false);
   final String id;
   final String kind; // 'debit' | 'credit' | 'ignore'
-  final RegExp re; // named groups: amount (debit and credit), counterparty and fee (optional)
+  final RegExp re; // named groups: amount (debit and credit), counterparty, fee and date (optional)
 }
 
 class Provider {
@@ -28,12 +28,13 @@ class Provider {
 }
 
 class Parsed {
-  const Parsed(this.kind, this.amountMinor, {this.counterparty, this.balanceMinor, this.ref});
+  const Parsed(this.kind, this.amountMinor, {this.counterparty, this.balanceMinor, this.ref, this.at});
   final String kind; // 'debit' | 'credit' | 'ignore'
   final int amountMinor;
   final String? counterparty;
   final int? balanceMinor;
   final String? ref; // see Provider.ref
+  final DateTime? at; // when the payment happened, where the message writes it: a receipt on screen may be an old one
 }
 
 /// null: no template matched (the message goes to review if it mentions an amount).
@@ -44,9 +45,12 @@ Parsed? parse(Provider p, String body) {
     final m = t.re.firstMatch(text);
     if (m == null) continue;
     if (t.kind == 'ignore') return const Parsed('ignore', 0);
-    // Throws if the template has no `amount` group, so the corpus test catches it.
-    final amount = parseMinor(m.namedGroup('amount')!);
+    // Throws if the template has no `amount` group, so the corpus test catches it. The spaces: a screen shows the
+    // paisa in a view of their own ("Rs. 1,250" ".50").
+    final amount = parseMinor(m.namedGroup('amount')!.replaceAll(' ', ''));
     if (amount == null) continue;
+    final at = m.groupNames.contains('date') ? _date(m.namedGroup('date')!) : null;
+    if (m.groupNames.contains('date') && at == null) continue; // to review: today's date would make an old receipt new
     // A fee leaves the wallet too, so the debit is the principal plus the fee.
     final fee = m.groupNames.contains('fee') ? parseMinor(m.namedGroup('fee') ?? '') ?? 0 : 0;
     final bal = p.balance?.firstMatch(text)?.namedGroup('balance');
@@ -56,9 +60,23 @@ Parsed? parse(Provider p, String body) {
       counterparty: m.groupNames.contains('counterparty') ? m.namedGroup('counterparty')?.trim() : null,
       balanceMinor: bal == null ? null : parseMinor(bal),
       ref: p.ref?.firstMatch(text)?.namedGroup('ref'),
+      at: at,
     );
   }
   return null;
+}
+
+const _months = [
+  'january', 'february', 'march', 'april', 'may', 'june', //
+  'july', 'august', 'september', 'october', 'november', 'december',
+];
+
+/// "December 7,2026 at 19:47" (JazzCash's receipt) → that time on the phone's clock; null if it isn't one.
+DateTime? _date(String s) {
+  final m = RegExp(r'^([a-z]+) (\d{1,2}), ?(\d{4}) at (\d{1,2}):(\d{2})$', caseSensitive: false).firstMatch(s);
+  final month = _months.indexOf(m?[1]!.toLowerCase() ?? '');
+  if (m == null || month < 0) return null;
+  return DateTime(int.parse(m[3]!), month + 1, int.parse(m[2]!), int.parse(m[4]!), int.parse(m[5]!));
 }
 
 // Every Meezan message opens with the amount ("PKR 1,250.00 sent to …"), so a template is the rest.
@@ -133,14 +151,44 @@ final providers = [
     'nayapay',
     'NayaPay',
     ['com.nayapay.app'],
-    // No template yet: until real notifications have been seen, each one that mentions an amount
-    // waits in the review queue (plan M4).
-    [],
+    [
+      // Money in, as notified (one seen, Dec 7). The name ends at the first full stop that doesn't follow an initial.
+      // shortcut: a name ending in an initial ("Ali K.") runs on into the text after it; fix when one shows up.
+      Template(
+        'np.received',
+        'credit',
+        r'rs\.? ?(?<amount>[\d,]+(?:\.\d{1,2})?) received from (?<counterparty>.+?)(?<!\b\w)\.(?: |$)',
+      ),
+    ],
     channel: 'notif',
   ),
-  // The JazzCash app's notifications. The SMS provider's key, so both channels fill one JazzCash wallet; no
-  // template yet, as above. com.jazz.jazzworld is the network's own app (bundles, balance), not the wallet.
-  Provider('jazzcash', 'JazzCash', ['com.techlogix.mobilinkcustomer'], [], channel: 'notif'),
+  // The JazzCash app's notifications and receipt screens (one of each seen, Dec 7, both of a Raast transfer out).
+  // The SMS provider's key, so both channels fill one JazzCash wallet. com.jazz.jazzworld is the network's own app
+  // (bundles, balance), not the wallet.
+  Provider(
+    'jazzcash',
+    'JazzCash',
+    ['com.techlogix.mobilinkcustomer'],
+    [
+      // The receipt, one line per view: it starts with its date, and the paisa stand in a view of their own.
+      Template(
+        'jc.screen.sent',
+        'debit',
+        r'(?<date>[a-z]+ \d{1,2}, ?\d{4} at \d{1,2}:\d{2}) transaction successful transferred via \S+ '
+            r'rs\.? ?(?<amount>[\d,]+(?: ?\.\d{1,2})?) transferred to (?<counterparty>.+?) account # ',
+      ),
+      // It names no one, only the IBAN; the receipt of the same payment gives the name.
+      Template(
+        'jc.sent',
+        'debit',
+        r'rs\.? ?(?<amount>[\d,]+(?:\.\d{1,2})?) successfully sent to .+? from your jazzcash account',
+      ),
+    ],
+    channel: 'notif',
+    // A receipt opened again is the payment already stored: its date, amount and account identify it. Only a receipt
+    // has them. shortcut: two payments of one amount to one account within a minute are taken for one; rare.
+    ref: r'(?<ref>[a-z]+ \d{1,2}, ?\d{4} at \d{1,2}:\d{2} transaction successful .+? account # \S+)',
+  ),
   // The banks' own apps, from the phone's package list: unconfirmed until one of their notifications arrives. Their
   // SMS providers' keys and names, so a bank's wallet is one wallet and importMessages can check a notification
   // against the text that reports the same payment.

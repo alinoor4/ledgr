@@ -33,7 +33,10 @@ String ledgerCsv(List<TxRow> rows) {
         DateFormat('yyyy-MM-dd HH:mm').format(t.occurredAt),
         csvField(r.wallet.name),
         csvField(r.category.name),
-        t.direction == 'debit' ? 'Expense' : 'Income',
+        // A transfer is neither (the totals leave it out); the direction stays, as the amount has no sign.
+        r.category.excludeFromTotals
+            ? (t.direction == 'debit' ? 'Transfer out' : 'Transfer in')
+            : (t.direction == 'debit' ? 'Expense' : 'Income'),
         plainMinor(t.amountMinor),
         csvField(t.counterparty),
         csvField(t.note),

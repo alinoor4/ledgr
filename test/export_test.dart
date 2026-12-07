@@ -45,6 +45,10 @@ void main() {
       '2026-12-05 13:20,Cash,Food,Expense,1250.50,"\'=Pizza, ""Hut""",lunch,sms\r\n',
     );
     expect(csv, isNot(contains('9,999')));
+
+    final transfers = (await d.select(d.categories).get()).firstWhere((c) => c.name == 'Transfers').id;
+    await d.update(d.transactions).write(TransactionsCompanion(categoryId: Value(transfers)));
+    expect(ledgerCsv(await d.watchTx().first), contains(',Transfers,Transfer out,1250.50,'));
   });
 
   test('masking replaces every digit and nothing else', () {
