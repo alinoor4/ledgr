@@ -58,7 +58,12 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
   final merchants = {for (final m in await db.select(db.merchantCategories).get()) m.merchant: names[m.categoryId]!};
   for (final msg in msgs) {
     final p = providerFor(msg.sender);
-    final r = p == null ? null : parse(p, msg.body);
+    final read = p == null ? null : parse(p, msg.body);
+    // A screen can show old payments (JazzCash's notification inbox lists them in its notifications' words): it is
+    // taken as read only when its template finds the payment's own date on it. Any other waits in review like an
+    // unread screen, or is dropped as a payment already stored. shortcut: so opening that inbox adds a review item
+    // unless its newest payment is stored and within 10 minutes; drop list screens outright if that gets noisy.
+    final r = msg.source == 'screen' && read?.kind != 'ignore' && read?.at == null ? null : read;
     // A receipt on screen may be an old one opened again: the date written on it is when its payment happened.
     final m = r?.at == null ? msg : Sms(msg.ref, msg.sender, msg.body, r!.at!, source: msg.source);
     if (r?.kind == 'ignore') {
@@ -71,7 +76,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
         continue;
       }
       final walletId = p == null ? null : await _providerWallet(db, p); // so the review item's form can preselect it
-      if (p != null && await _outranked(db, p, walletId!, m, r)) {
+      if (p != null && await _outranked(db, p, walletId!, m, r, merchants)) {
         out.confirmed++;
         continue;
       }
@@ -100,7 +105,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
             ))
             .write(WalletsCompanion(lastBalanceMinor: Value(r.balanceMinor), lastBalanceAt: Value(m.date)));
       }
-      if (await _outranked(db, p, walletId, m, r)) {
+      if (await _outranked(db, p, walletId, m, r, merchants)) {
         out.confirmed++;
         continue;
       }
@@ -125,7 +130,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
       if (row == null) continue;
       out.added++;
       out.confirmed += await _retire(db, p, m, r);
-      await _selfTransfer(db, row);
+      await _selfTransfer(db, row, merchants);
     }
   }
   if (cursorTo != null) {
@@ -190,7 +195,14 @@ Future<ReviewItem?> _waiting(AppDatabase db, String source, Provider p, _Payment
 
 /// Whether [m] adds nothing: another source's message for its payment is already in the ledger (that row takes the
 /// name [m] gives if it has none), or no template read [m] and a source ranked above it waits in review with the payment.
-Future<bool> _outranked(AppDatabase db, Provider p, int walletId, Sms m, Parsed? r) async {
+Future<bool> _outranked(
+  AppDatabase db,
+  Provider p,
+  int walletId,
+  Sms m,
+  Parsed? r,
+  Map<String, String> merchants,
+) async {
   final pay = _payment(r, m.body);
   if (pay == null) return false;
   final stored =
@@ -210,7 +222,7 @@ Future<bool> _outranked(AppDatabase db, Provider p, int walletId, Sms m, Parsed?
     if (stored.counterparty == null && r?.counterparty != null) {
       final named = stored.copyWith(counterparty: Value(r!.counterparty));
       await db.update(db.transactions).replace(named);
-      await _selfTransfer(db, named);
+      await _selfTransfer(db, named, merchants);
     }
     return true;
   }
@@ -223,10 +235,13 @@ Future<bool> _outranked(AppDatabase db, Provider p, int walletId, Sms m, Parsed?
 
 /// The user's rule (Dec 7): when the sender's name and the receiver's are the same, it is a transfer, not income or
 /// expense. A message names only the other side, so that is a payment out to a name from one wallet and a payment in
-/// from the same name to another, for one amount, close in time: both move to Transfers, which the totals leave out.
-/// shortcut: a transfer with a fee doesn't pair (the debit holds the fee), and neither does one whose other wallet LEDGR
-/// doesn't read; the user moves those by hand, upgrade with a "your name" setting if that keeps happening.
-Future<void> _selfTransfer(AppDatabase db, Tx t) async {
+/// from the same name to another, for one amount, close in time. That name is the user's own, so (the user's choice,
+/// Dec 7) it is remembered like a merchant filed under Transfers, in [merchants] too: every payment to or from it, now,
+/// earlier or later, is a transfer, even one to a wallet LEDGR doesn't read. Transfers stay out of every total; the
+/// user sees the name under Categories' learned merchants and can forget it there.
+/// shortcut: a transfer with a fee doesn't pair (the debit holds the fee), and a friend paying back the same amount
+/// into another wallet within the window would be learned as the user; upgrade to a "your name" setting if it happens.
+Future<void> _selfTransfer(AppDatabase db, Tx t, Map<String, String> merchants) async {
   final name = t.counterparty?.toLowerCase();
   if (name == null) return;
   final mirror =
@@ -243,9 +258,13 @@ Future<void> _selfTransfer(AppDatabase db, Tx t) async {
           .getSingleOrNull();
   if (mirror == null) return;
   final transfers = await (db.select(db.categories)..where((c) => c.name.equals('Transfers'))).getSingle();
+  await db
+      .into(db.merchantCategories)
+      .insertOnConflictUpdate(MerchantCategoriesCompanion.insert(merchant: name, categoryId: transfers.id));
+  merchants[name] = 'Transfers';
   await (db.update(
     db.transactions,
-  )..where((o) => o.id.isIn([t.id, mirror.id]))).write(TransactionsCompanion(categoryId: Value(transfers.id)));
+  )..where((o) => o.counterparty.lower().equals(name))).write(TransactionsCompanion(categoryId: Value(transfers.id)));
 }
 
 /// After [m] is stored: deletes the review item waiting for the same payment from each source [m] beats, every other

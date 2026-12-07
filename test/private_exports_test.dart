@@ -76,7 +76,9 @@ void main() {
         }
         final body = [o['title'], o['text']].whereType<String>().where((s) => s.isNotEmpty).join('\n');
         final p = providerFor(o['package'] as String);
-        final r = p == null ? null : parse(p, body);
+        final parsed = p == null ? null : parse(p, body);
+        // As importMessages: a screen without its payment's date (an inbox, a list) is not taken as read.
+        final r = o['source'] == 'screen' && parsed?.kind != 'ignore' && parsed?.at == null ? null : parsed;
         final at = DateTime.fromMillisecondsSinceEpoch(o['time'] as int);
         if (r != null && r.kind != 'ignore') read.add((key: p!.key, r: r));
         // ignore: avoid_print

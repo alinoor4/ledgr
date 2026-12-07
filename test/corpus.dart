@@ -7,8 +7,8 @@
 // transaction IDs with fakes of the same length and shape, and change nothing else.
 //
 // Covered: Mashreq NEO (8025), Meezan (8079) and the JazzCash promos by text; by app, JazzCash's receipt
-// screen and payment notification and NayaPay's money-in notification. No JazzCash payment text has
-// turned up in the inbox so far.
+// screen and payment notification and NayaPay's money-in and money-out notifications. No JazzCash
+// payment text has turned up in the inbox so far.
 
 class Case {
   const Case(this.sender, this.body, this.kind, {this.amountMinor, this.counterparty, this.balanceMinor, this.at});
@@ -334,12 +334,42 @@ Never share your MPIN with anyone''',
     counterparty: 'HAMZA TARIQ ALI SHAH',
     at: '2026-12-03 14:05',
   ),
+  // The same receipt for a transfer to another wallet; the words of the bank's name were masked and are made up.
+  Case(
+    'com.techlogix.mobilinkcustomer',
+    r'''December 5,2026 at 09:12
+Transaction Successful
+Transferred to Other Wallet
+Rs. 750
+.00
+transferred to
+HAMZA TARIQ ALI SHAH
+Account # *******4410
+TELENOR MICRO FINANCE BANK LIMITED
+View Details
+Proudly sent via
+Never share your MPIN with anyone''',
+    'debit',
+    amountMinor: 75000,
+    counterparty: 'HAMZA TARIQ ALI SHAH',
+    at: '2026-12-05 09:12',
+  ),
   Case(
     'com.techlogix.mobilinkcustomer',
     r'''RAAST Payment
 Rs. 2500.5 successfully sent to RAAST IBAN: PK47NAYA0000001234567890 from your JazzCash account.''',
     'debit',
     amountMinor: 250050,
+  ),
+
+  // NayaPay, money out (seen Dec 7). The title's words and the sentence after the name are made up, as below.
+  Case(
+    'com.nayapay.app',
+    r'''Send it off 💸
+Rs. 50 sent to Hamza Tariq Ali Shah. Your wallet's feeling lighter now.''',
+    'debit',
+    amountMinor: 5000,
+    counterparty: 'Hamza Tariq Ali Shah',
   ),
 
   // NayaPay, money in (seen Dec 7). The title and the sentence after the name were masked, so their

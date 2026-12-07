@@ -377,6 +377,34 @@ void main() {
       },
     );
 
+    test(
+      'the name a transfer shows is learned as the user\'s: payments to it before and after are transfers',
+      () async {
+        const toEasypaisa =
+            'December 3,2026 at 13:40\nTransaction Successful\nTransferred to Other Wallet\nRs. 750\n.00\ntransferred to\n'
+            'HAMZA TARIQ ALI SHAH\nAccount # *******4410\nTELENOR MICRO FINANCE BANK LIMITED\nView Details';
+        Sms out(int id, String to, DateTime at) =>
+            _push(naya, id, 'Send it off\nRs. 50 sent to $to. Your wallet is lighter.', at);
+        // One batch, so the name is learned midway: the receipt before it is filed again, the payment after it uses it.
+        await importMessages(d, [
+          Sms('screen|9:1', jazz, toEasypaisa, seen, source: 'screen'), // to a wallet LEDGR doesn't read: no pair
+          screen(1, seen),
+          _push(naya, 2, received, paid.add(const Duration(seconds: 16))),
+          out(3, 'Hamza Tariq Ali Shah', paid.add(const Duration(hours: 2))),
+          out(4, 'Bilal Ahmed', paid.add(const Duration(hours: 2))),
+        ]);
+        final rows = await d.watchTx().first;
+        expect(rows.map((r) => (r.tx.counterparty, r.category.name)), [
+          ('Bilal Ahmed', 'Other'), // newest first
+          ('Hamza Tariq Ali Shah', 'Transfers'),
+          ('Hamza Tariq Ali Shah', 'Transfers'), // the pair
+          ('HAMZA TARIQ ALI SHAH', 'Transfers'),
+          ('HAMZA TARIQ ALI SHAH', 'Transfers'), // the Easypaisa receipt, 13:40
+        ]);
+        expect((await d.select(d.merchantCategories).get()).map((m) => m.merchant), ['hamza tariq ali shah']);
+      },
+    );
+
     test('a receipt opened again adds nothing, and an old one finds the payment its notification stored', () async {
       final later = DateTime(2026, 12, 10, 18);
       expect((await importMessages(d, [screen(1, seen)])).added, 1);
@@ -389,6 +417,25 @@ void main() {
       expect((old.added, old.confirmed), (0, 1));
       expect((await d.select(d.transactions).getSingle()).counterparty, 'HAMZA TARIQ ALI SHAH');
     });
+
+    test(
+      'JazzCash\'s notification inbox on screen is no new payment: review, or dropped as its newest stored',
+      () async {
+        // The inbox's layout (seen Dec 7): the notifications' own words, newest first, with how long ago.
+        const inbox =
+            'Transactions\nPayment SENT\n2 new\n3rd December\n'
+            'Rs. 2500.5 successfully sent to RAAST IBAN: PK47NAYA0000001234567890 from your JazzCash account.\n5m ago\n'
+            'Rs. 300 successfully sent to RAAST IBAN: PK47NAYA0000001234567890 from your JazzCash account.\n2 days ago';
+        Sms list(int id, DateTime at) =>
+            Sms('screen|$id:${at.millisecondsSinceEpoch}', jazz, inbox, at, source: 'screen');
+        expect((await importMessages(d, [list(1, paid.add(const Duration(hours: 1)))])).review, 1);
+        expect(await d.select(d.transactions).get(), isEmpty);
+
+        await importMessages(d, [_push(jazz, 1, sent, seen)]);
+        final r = await importMessages(d, [list(2, paid.add(const Duration(minutes: 5)))]);
+        expect((r.added, r.review, r.confirmed), (0, 0, 1));
+      },
+    );
 
     test('money out to one name and in from another, or out and back in one wallet, is not a transfer', () async {
       await importMessages(d, [

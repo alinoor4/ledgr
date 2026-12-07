@@ -159,6 +159,12 @@ final providers = [
         'credit',
         r'rs\.? ?(?<amount>[\d,]+(?:\.\d{1,2})?) received from (?<counterparty>.+?)(?<!\b\w)\.(?: |$)',
       ),
+      // Money out, the same shape (one seen, Dec 7).
+      Template(
+        'np.sent',
+        'debit',
+        r'rs\.? ?(?<amount>[\d,]+(?:\.\d{1,2})?) sent to (?<counterparty>.+?)(?<!\b\w)\.(?: |$)',
+      ),
     ],
     channel: 'notif',
   ),
@@ -170,11 +176,12 @@ final providers = [
     'JazzCash',
     ['com.techlogix.mobilinkcustomer'],
     [
-      // The receipt, one line per view: it starts with its date, and the paisa stand in a view of their own.
+      // The receipt, one line per view: it starts with its date, and the paisa stand in a view of their own. Seen
+      // "Transferred via RAAST" (to NayaPay) and "Transferred to Other Wallet" (to Easypaisa's bank).
       Template(
         'jc.screen.sent',
         'debit',
-        r'(?<date>[a-z]+ \d{1,2}, ?\d{4} at \d{1,2}:\d{2}) transaction successful transferred via \S+ '
+        r'(?<date>[a-z]+ \d{1,2}, ?\d{4} at \d{1,2}:\d{2}) transaction successful transferred .+? '
             r'rs\.? ?(?<amount>[\d,]+(?: ?\.\d{1,2})?) transferred to (?<counterparty>.+?) account # ',
       ),
       // It names no one, only the IBAN; the receipt of the same payment gives the name.
