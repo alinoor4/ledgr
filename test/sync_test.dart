@@ -117,6 +117,25 @@ void main() {
       ]);
       final w = (await d.select(d.wallets).get()).firstWhere((w) => w.provider == 'testpay');
       expect((w.lastBalanceMinor, w.lastBalanceAt), (30000, DateTime(2026, 12, 5, 13)));
+
+      // A text whose payment the user already saved from a notification is dropped, and its balance still counts.
+      final saved = DateTime(2026, 12, 5, 14);
+      await d
+          .into(d.transactions)
+          .insert(
+            TransactionsCompanion.insert(
+              walletId: w.id,
+              direction: 'credit',
+              amountMinor: 5000,
+              categoryId: (await d.select(d.categories).get()).first.id,
+              occurredAt: saved,
+              source: 'notif',
+            ),
+          );
+      final later = saved.add(const Duration(minutes: 1));
+      final r = await importMessages(d, [_sms(3, 'TEST', 'Got Rs 50. Bal Rs 350.00', later)]);
+      expect((r.added, r.confirmed), (0, 1));
+      expect((await (d.select(d.wallets)..where((x) => x.id.equals(w.id))).getSingle()).lastBalanceMinor, 35000);
     });
   });
 
@@ -224,7 +243,7 @@ void main() {
       }
     });
 
-    test('a screen read outranks the text and the notification, whichever came first', () async {
+    test('an unread screen outranks unread texts and notifications; a read text beats it either way round', () async {
       Sms screen(int id, DateTime at) =>
           Sms('screen|$id:$id', meezan, 'Payment Successful\nPKR 750.00\nZ.ABBAS', at, source: 'screen');
       Future<void> waiting(String source, String ref, String sender, String body) => d
@@ -238,12 +257,20 @@ void main() {
       expect((r.review, r.confirmed), (1, 2));
       expect((await d.select(d.reviewItems).get()).map((i) => i.source), ['screen']);
 
-      // The screen first: the text and the notification after it add nothing.
-      await d.delete(d.reviewItems).go();
-      await importMessages(d, [screen(2, t)]);
-      final later = await importMessages(d, [_sms(2, '8079', sent, at(1)), _push(meezan, 2, 'PKR 750.00 sent', at(2))]);
-      expect((later.added, later.review, later.confirmed), (0, 0, 2));
-      expect((await d.select(d.reviewItems).get()).map((i) => i.source), ['screen']);
+      // An unread notification after the screen adds nothing.
+      final push = await importMessages(d, [_push(meezan, 2, 'PKR 750.00 sent', at(2))]);
+      expect((push.review, push.confirmed), (0, 1));
+
+      // A text a template reads after the screen goes into the ledger and retires the screen: no screen has a
+      // template, so this is how the payment gets recorded without the user.
+      final text = await importMessages(d, [_sms(2, '8079', sent, at(1))]);
+      expect((text.added, text.confirmed), (1, 1));
+      expect(await d.select(d.reviewItems).get(), isEmpty);
+
+      // And a screen after that text is already in the ledger: it adds nothing.
+      final late = await importMessages(d, [screen(3, at(3))]);
+      expect((late.review, late.confirmed), (0, 1));
+      expect((await d.select(d.transactions).get()).map((x) => x.source), ['sms']);
     });
 
     test('the listener drops a one-time code, and keeps a payment that only mentions OTP', () {
@@ -282,13 +309,14 @@ void main() {
       }
     });
 
-    test('the screen reader is handed one app, and it is a notification provider\'s', () {
+    test('the screen reader is handed exactly the wallet apps the listener reads', () {
       final xml = File('android/app/src/main/res/xml/screen_reader.xml').readAsStringSync();
       final apps = RegExp(r'android:packageNames="([^"]+)"').firstMatch(xml)!.group(1)!.split(',');
-      expect(apps, ['com.nayapay.app']);
+      expect(apps.toSet(), {
+        for (final p in providers.where((p) => p.channel == 'notif')) ...p.senders,
+      });
       final kotlin = File('android/app/src/main/kotlin/pk/edu/comsats/ledgr/ScreenReader.kt').readAsStringSync();
-      expect(kotlin, contains('NAYAPAY = "com.nayapay.app"'));
-      expect(providerFor(apps.single)?.channel, 'notif');
+      expect(kotlin, contains('!in NotifListener.WALLET_APPS'));
     });
 
     test('the screen reader keeps a screen with a success word and an amount, and only that', () {

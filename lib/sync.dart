@@ -87,9 +87,17 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
           );
       if (row == null) continue;
       out.review++;
-      if (p != null) out.confirmed += await _retireBelow(db, p, m, r);
+      if (p != null) out.confirmed += await _retire(db, p, m, r);
     } else {
       final walletId = await _providerWallet(db, p);
+      if (r.balanceMinor != null) {
+        // The newest quoted balance wins, whatever order the messages arrive in, and even from a message that is
+        // dropped below because another source's row already holds its payment.
+        await (db.update(db.wallets)..where(
+              (w) => w.id.equals(walletId) & (w.lastBalanceAt.isNull() | w.lastBalanceAt.isSmallerThanValue(m.date)),
+            ))
+            .write(WalletsCompanion(lastBalanceMinor: Value(r.balanceMinor), lastBalanceAt: Value(m.date)));
+      }
       if (await _outranked(db, p, walletId, m, r)) {
         out.confirmed++;
         continue;
@@ -114,14 +122,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
           );
       if (row == null) continue;
       out.added++;
-      out.confirmed += await _retireBelow(db, p, m, r);
-      if (r.balanceMinor != null) {
-        // The newest quoted balance wins, whatever order the messages arrive in.
-        await (db.update(db.wallets)..where(
-              (w) => w.id.equals(walletId) & (w.lastBalanceAt.isNull() | w.lastBalanceAt.isSmallerThanValue(m.date)),
-            ))
-            .write(WalletsCompanion(lastBalanceMinor: Value(r.balanceMinor), lastBalanceAt: Value(m.date)));
-      }
+      out.confirmed += await _retire(db, p, m, r);
     }
   }
   if (cursorTo != null) {
@@ -144,18 +145,17 @@ Future<int> _providerWallet(AppDatabase db, Provider p) async {
 }
 
 // A payment can be read off the screen, texted and notified, and it is still one payment. The user's rule (Dec 6):
-// the screen is the record, then the text, then the notification, each lower one only counter-checking (_rank). So a
-// message is dropped when a source above it already reports its payment, stored or waiting in review, and one that
-// arrives after a lower source's deletes one of that source's review items. Same wallet, direction and amount, close
-// in time.
+// the screen is the record, then the text, then the notification, each lower one only counter-checking (_rank). Read
+// with what LEDGR can do today, that means: a payment already in the ledger is not added again from another source; a
+// message a template reads goes into the ledger and retires the others waiting in review (a review item can't, and no
+// screen has a template yet); and between unread ones the rank decides, the lower one being dropped or retired. Same
+// wallet, direction and amount, close in time.
 // shortcut: 10 minutes is a guess, and a text later than that is stored as a second payment, so one of the two is
 // ignored by hand; check it once real notifications show how long the texts take. Others: a debit with a fee is
-// stored as principal plus fee, so a notification quoting the principal alone isn't matched; a lower source the user
-// already saved is a transaction, not a review item, so a higher one after it is stored again (marking a saved row
-// needs a column: with the next schema change); two identical payments within the window with only one higher
-// message drop both lower ones against it, so the second payment waits for its own; a screen read is compared by the
-// first rupee amount on it, which may be a balance; and a text that a template reads is dropped for a screen read
-// waiting in review, which the user then saves by hand (no screen template until real screens are seen).
+// stored as principal plus fee, so a notification quoting the principal alone isn't matched; one stored row stands for
+// every later message of its amount in the window, so a second identical payment within it shows up only through its
+// own text (texts of the same source are never matched; marking a matched row needs a column: with the next schema
+// change); and a screen read is compared by the first rupee amount on it, which may be a balance.
 const _samePayment = Duration(minutes: 10);
 
 /// Highest first: which source is the record when two report one payment.
@@ -184,17 +184,17 @@ Future<ReviewItem?> _waiting(AppDatabase db, String source, Provider p, _Payment
   return items.where((i) => providerFor(i.sender)?.key == p.key && _payment(null, i.body) == pay).firstOrNull;
 }
 
-/// Whether a source ranked above [m]'s already reports its payment, stored or waiting in review. False for a screen.
+/// Whether [m] adds nothing: another source's message for its payment is already in the ledger, or no template read
+/// [m] and a source ranked above it waits in review with the payment.
 Future<bool> _outranked(AppDatabase db, Provider p, int walletId, Sms m, Parsed? r) async {
-  final above = _rank.takeWhile((s) => s != m.source).toList();
-  final pay = above.isEmpty ? null : _payment(r, m.body);
+  final pay = _payment(r, m.body);
   if (pay == null) return false;
   final stored =
       await (db.select(db.transactions)
             ..where(
               (t) =>
                   t.walletId.equals(walletId) &
-                  t.source.isIn(above) &
+                  t.source.isIn(_rank.where((s) => s != m.source)) &
                   t.direction.equals(pay.kind) &
                   t.amountMinor.equals(pay.minor) &
                   t.occurredAt.isBetweenValues(m.date.subtract(_samePayment), m.date.add(_samePayment)),
@@ -202,20 +202,21 @@ Future<bool> _outranked(AppDatabase db, Provider p, int walletId, Sms m, Parsed?
             ..limit(1))
           .getSingleOrNull();
   if (stored != null) return true;
-  for (final s in above) {
+  if (r != null) return false;
+  for (final s in _rank.takeWhile((s) => s != m.source)) {
     if (await _waiting(db, s, p, pay, m.date) != null) return true;
   }
   return false;
 }
 
-/// After [m] is stored: deletes, for each source ranked below [m]'s, the review item waiting for the same payment.
-/// One per source, so two identical payments keep two items. How many it deleted.
-Future<int> _retireBelow(AppDatabase db, Provider p, Sms m, Parsed? r) async {
-  final below = _rank.skipWhile((s) => s != m.source).skip(1);
-  final pay = below.isEmpty ? null : _payment(r, m.body);
+/// After [m] is stored: deletes the review item waiting for the same payment from each source [m] beats, every other
+/// one when a template read [m], else those ranked below it. One per source, so two identical payments keep two items.
+/// How many it deleted.
+Future<int> _retire(AppDatabase db, Provider p, Sms m, Parsed? r) async {
+  final pay = _payment(r, m.body);
   if (pay == null) return 0;
   var retired = 0;
-  for (final s in below) {
+  for (final s in r != null ? _rank.where((s) => s != m.source) : _rank.skipWhile((s) => s != m.source).skip(1)) {
     final twin = await _waiting(db, s, p, pay, m.date);
     if (twin == null) continue;
     await (db.delete(db.reviewItems)..where((i) => i.id.equals(twin.id))).go();

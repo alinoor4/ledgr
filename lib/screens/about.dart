@@ -38,10 +38,12 @@ class AboutScreen extends StatelessWidget {
           'and a notification both report is normally kept once.',
         ),
         _para(
-          'The NayaPay app\'s screen while you use it, only if you turn on screen reading for LEDGR under Android\'s '
-          'Accessibility settings. Android is asked for NayaPay\'s screens alone, and LEDGR keeps only a screen that '
-          'shows a finished payment (none that shows a one-time code). It never taps or types anything. A payment it '
-          'reads counts over the text and notification for the same payment.',
+          'The screens of the NayaPay, JazzCash, Meezan and Mashreq NEO apps while you use them, only if you turn on '
+          'screen reading for LEDGR under Android\'s Accessibility settings. Android is asked for those four apps\' '
+          'screens alone, and LEDGR keeps only a screen that shows a finished payment (none that shows a one-time '
+          'code). It never taps or types anything. A payment read off the screen and reported by a text or '
+          'notification too is normally kept once. An app that hides its screen is not read, and its payments come '
+          'from texts and notifications.',
         ),
         _para('It does not read your contacts, calls, photos, email, or any other app\'s screen.'),
         const SectionTitle('Where it goes'),
@@ -50,7 +52,7 @@ class AboutScreen extends StatelessWidget {
           'and LEDGR has no internet permission, so it cannot send anything.',
         ),
         _para(
-          'A wallet notification or NayaPay screen waits as plain text in LEDGR\'s private storage until the next '
+          'A wallet notification or screen waits as plain text in LEDGR\'s private storage until the next '
           'sync, then moves into the encrypted ledger.',
         ),
         _para(

@@ -50,7 +50,8 @@ class NotifListener : NotificationListenerService() {
 
         // The 'notif' providers in parser.dart (NayaPay, JazzCash, Meezan, Mashreq NEO), kept in step by hand: this
         // service runs without Dart. shortcut: SadaPay's package id isn't known yet (plan, Section 4); add it once seen.
-        private val WALLET_APPS = setOf(
+        // ScreenReader reads these apps' screens, and res/xml/screen_reader.xml lists them again for Android.
+        val WALLET_APPS = setOf(
             "com.nayapay.app",
             "com.techlogix.mobilinkcustomer",
             "com.ofss.tx.meezan",

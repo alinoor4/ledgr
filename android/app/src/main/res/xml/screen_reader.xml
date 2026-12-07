@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The screen reader (ScreenReader.kt, plan M6) is handed the NayaPay app's windows and no other app's. -->
+<!-- The screen reader (ScreenReader.kt, plan M6) is handed the wallet apps' windows and no other app's: NayaPay,
+     JazzCash, Meezan and Mashreq NEO, the same list as NotifListener.WALLET_APPS (sync_test.dart checks it). -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:packageNames="com.nayapay.app"
+    android:packageNames="com.nayapay.app,com.techlogix.mobilinkcustomer,com.ofss.tx.meezan,com.mashreq.pakistan"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:notificationTimeout="500"

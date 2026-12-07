@@ -227,9 +227,11 @@ class SyncScreen extends StatelessWidget {
           icon: Icons.visibility_outlined,
           name: 'Screen reading',
           about:
-              'While you use the NayaPay app, LEDGR reads its screen and keeps one that shows a finished payment, which '
-              'then counts over that payment\'s text and notification. Android warns that LEDGR could see and control '
-              'your screen; it is handed NayaPay\'s screens only, and it changes nothing on them.',
+              'While you use the NayaPay, JazzCash, Meezan or Mashreq NEO app, LEDGR reads its screen and keeps one that '
+              'shows a finished payment, checked against that payment\'s text and notification. Android warns that LEDGR '
+              'could see and control your screen; it is handed those four apps\' screens only, and it changes nothing on '
+              'them. If one of them refuses to open or warns while this is on, turn it off: LEDGR then goes by texts and '
+              'notifications.',
           check: screenAccess,
           open: openScreenAccess,
         ),
