@@ -213,7 +213,26 @@ class SyncScreen extends StatelessWidget {
           subtitle: const Text('Pulling down on any tab does the same', style: mutedStyle),
           onTap: () => runSync(context),
         ),
-        const _NotifAccess(),
+        const _Access(
+          icon: Icons.notifications_outlined,
+          name: 'Notification access',
+          about:
+              'Payments from the NayaPay, JazzCash, Meezan and Mashreq NEO apps arrive as notifications, and a text '
+              'message that reports the same payment is normally counted once. Android warns that this access covers '
+              'every app\'s; LEDGR keeps only those four apps\' and drops the rest before reading them.',
+          check: notifAccess,
+          open: openNotifAccess,
+        ),
+        const _Access(
+          icon: Icons.visibility_outlined,
+          name: 'Screen reading',
+          about:
+              'While you use the NayaPay app, LEDGR reads its screen and keeps one that shows a finished payment, which '
+              'then counts over that payment\'s text and notification. Android warns that LEDGR could see and control '
+              'your screen; it is handed NayaPay\'s screens only, and it changes nothing on them.',
+          check: screenAccess,
+          open: openScreenAccess,
+        ),
         const _PasteBox(),
         SectionTitle(
           'Needs a look',
@@ -238,16 +257,21 @@ class SyncScreen extends StatelessWidget {
   }
 }
 
-/// Where the notification channel (the NayaPay, JazzCash, Meezan and Mashreq NEO apps) stands. Only the user can switch notification access on, on Android's own
-/// page; this tile opens it and looks again when the user comes back.
-class _NotifAccess extends StatefulWidget {
-  const _NotifAccess();
+/// Where a channel that needs the user's switch in Android's settings stands (notification access, screen reading).
+/// Only the user can switch it on, on Android's own page; this tile opens it and looks again when the user comes back.
+class _Access extends StatefulWidget {
+  const _Access({required this.icon, required this.name, required this.about, required this.check, required this.open});
+  final IconData icon;
+  final String name;
+  final String about;
+  final Future<bool> Function() check;
+  final Future<void> Function() open;
 
   @override
-  State<_NotifAccess> createState() => _NotifAccessState();
+  State<_Access> createState() => _AccessState();
 }
 
-class _NotifAccessState extends State<_NotifAccess> with WidgetsBindingObserver {
+class _AccessState extends State<_Access> with WidgetsBindingObserver {
   bool _on = false;
 
   @override
@@ -269,7 +293,7 @@ class _NotifAccessState extends State<_NotifAccess> with WidgetsBindingObserver 
   }
 
   Future<void> _check() async {
-    final on = await notifAccess();
+    final on = await widget.check();
     if (mounted) setState(() => _on = on);
   }
 
@@ -277,15 +301,10 @@ class _NotifAccessState extends State<_NotifAccess> with WidgetsBindingObserver 
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.zero,
     isThreeLine: true,
-    leading: const Icon(Icons.notifications_outlined),
-    title: Text('Notification access: ${_on ? 'on' : 'off'}'),
-    subtitle: const Text(
-      'Payments from the NayaPay, JazzCash, Meezan and Mashreq NEO apps arrive as notifications, and a text message '
-      'that reports the same payment is normally counted once. Android warns that this access covers every app\'s; LEDGR '
-      'keeps only those four apps\' and drops the rest before reading them.',
-      style: mutedStyle,
-    ),
-    trailing: TextButton(onPressed: openNotifAccess, child: Text(_on ? 'MANAGE' : 'TURN ON')),
+    leading: Icon(widget.icon),
+    title: Text('${widget.name}: ${_on ? 'on' : 'off'}'),
+    subtitle: Text(widget.about, style: mutedStyle),
+    trailing: TextButton(onPressed: widget.open, child: Text(_on ? 'MANAGE' : 'TURN ON')),
   );
 }
 

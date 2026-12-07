@@ -224,6 +224,28 @@ void main() {
       }
     });
 
+    test('a screen read outranks the text and the notification, whichever came first', () async {
+      Sms screen(int id, DateTime at) =>
+          Sms('screen|$id:$id', meezan, 'Payment Successful\nPKR 750.00\nZ.ABBAS', at, source: 'screen');
+      Future<void> waiting(String source, String ref, String sender, String body) => d
+          .into(d.reviewItems)
+          .insert(ReviewItemsCompanion.insert(source: source, sourceRef: ref, sender: sender, body: body, receivedAt: t));
+      // A text and a notification wait in review side by side (put there directly), then the screen comes: it retires
+      // one of each.
+      await waiting('sms', '1:1', '8079', 'PKR 750.00 sent to Z.ABBAS');
+      await waiting('notif', 'k1', meezan, 'PKR 750.00 sent');
+      final r = await importMessages(d, [screen(1, at(1))]);
+      expect((r.review, r.confirmed), (1, 2));
+      expect((await d.select(d.reviewItems).get()).map((i) => i.source), ['screen']);
+
+      // The screen first: the text and the notification after it add nothing.
+      await d.delete(d.reviewItems).go();
+      await importMessages(d, [screen(2, t)]);
+      final later = await importMessages(d, [_sms(2, '8079', sent, at(1)), _push(meezan, 2, 'PKR 750.00 sent', at(2))]);
+      expect((later.added, later.review, later.confirmed), (0, 0, 2));
+      expect((await d.select(d.reviewItems).get()).map((i) => i.source), ['screen']);
+    });
+
     test('the listener drops a one-time code, and keeps a payment that only mentions OTP', () {
       final kotlin = File('android/app/src/main/kotlin/pk/edu/comsats/ledgr/NotifListener.kt').readAsStringSync();
       final code = RegExp(
@@ -258,6 +280,30 @@ void main() {
           expect(kotlin, contains('"$package"'), reason: '$package would never reach the queue');
         }
       }
+    });
+
+    test('the screen reader is handed one app, and it is a notification provider\'s', () {
+      final xml = File('android/app/src/main/res/xml/screen_reader.xml').readAsStringSync();
+      final apps = RegExp(r'android:packageNames="([^"]+)"').firstMatch(xml)!.group(1)!.split(',');
+      expect(apps, ['com.nayapay.app']);
+      final kotlin = File('android/app/src/main/kotlin/pk/edu/comsats/ledgr/ScreenReader.kt').readAsStringSync();
+      expect(kotlin, contains('NAYAPAY = "com.nayapay.app"'));
+      expect(providerFor(apps.single)?.channel, 'notif');
+    });
+
+    test('the screen reader keeps a screen with a success word and an amount, and only that', () {
+      final kotlin = File('android/app/src/main/kotlin/pk/edu/comsats/ledgr/ScreenReader.kt').readAsStringSync();
+      RegExp pattern(String name) =>
+          RegExp(RegExp('$name = Regex\\("""(.+?)"""').firstMatch(kotlin)!.group(1)!, caseSensitive: false);
+      final paid = pattern('PAID'), rupees = pattern('RUPEES');
+      bool kept(String screen) => paid.hasMatch(screen) && rupees.hasMatch(screen);
+      expect(kept('Transfer Successful\nRs. 500\nTo a friend'), isTrue);
+      expect(kept('Payment completed\nPKR 1,250.50'), isTrue);
+      expect(kept('Available balance\nRs 12,000'), isFalse);
+      expect(kept('Payment successful'), isFalse);
+      expect(kept('Unsuccessful\nRs. 500'), isFalse); // \b: "unsuccessful" is not a success
+      // The amount it compares screens by.
+      expect(rupees.firstMatch('Sent successfully\nRs. 1,250.50 to A')!.group(1), '1,250.50');
     });
   });
 
@@ -357,6 +403,7 @@ void main() {
     test('queued wallet notifications are imported with their source, once, and then dropped from the queue', () async {
       final queue = [
         {
+          'source': 'notif',
           'package': 'com.nayapay.app',
           'key': '0|com.nayapay.app|7|null|10201',
           'time': 1700000000000,
@@ -396,6 +443,7 @@ void main() {
         kotlin = (call) => call.method == 'readNotifs'
             ? [
                 {
+                  'source': 'notif',
                   'package': 'com.techlogix.mobilinkcustomer',
                   'key': '0|com.techlogix.mobilinkcustomer|3|null|10202',
                   'time': 1700000000000,
@@ -414,6 +462,26 @@ void main() {
         expect(read['senders'], ['8025', '8079', 'JazzCash']);
       },
     );
+
+    test('a queued NayaPay screen arrives as a screen read and takes its notification\'s place', () async {
+      Map<String, Object?> line(String source, String key, String text) => {
+        'source': source,
+        'package': 'com.nayapay.app',
+        'key': key,
+        'time': 1700000000000,
+        'title': '',
+        'text': text,
+      };
+      kotlin = (call) => call.method == 'readNotifs'
+          ? [
+              line('notif', '0|com.nayapay.app|7|null|10201', 'Rs 500 sent to a friend'),
+              line('screen', 'screen|42', 'Transfer Successful\nRs. 500\nTo a friend'),
+            ]
+          : <Object?>[];
+      // The notification is stored first and then retired, so only what is left is checked.
+      expect((await syncSms(d, askHistory: () async => false, askSenders: noPrompt)).confirmed, 1);
+      expect((await d.select(d.reviewItems).get()).single.source, 'screen');
+    });
 
     test('overlapping calls share one run', () async {
       final a = syncSms(d, askHistory: () async => false, askSenders: noPrompt);

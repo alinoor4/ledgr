@@ -67,6 +67,11 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
                         startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
                         result.success(null)
                     }
+                    "screenAccess" -> result.success(allowed(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+                    "openScreenAccess" -> {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        result.success(null)
+                    }
                     "readNotifs" -> result.success(readNotifs())
                     "ackNotifs" -> {
                         ackNotifs(call.argument<Number>("count")!!.toInt())
@@ -116,10 +121,12 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
         return out.toList()
     }
 
-    // Whether the user has switched LEDGR on under Android's notification access.
-    private fun notifAccess(): Boolean =
-        Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+    // Whether the user has switched LEDGR on in one of Android's lists: notification access or accessibility.
+    private fun allowed(setting: String): Boolean =
+        Settings.Secure.getString(contentResolver, setting)
             ?.split(":")?.any { ComponentName.unflattenFromString(it)?.packageName == packageName } == true
+
+    private fun notifAccess() = allowed("enabled_notification_listeners")
 
     // Some phones (the Infinix: "AutoStart Limit") won't start a stopped LEDGR just to reconnect its listener,
     // so after an update or a kill it stays disconnected while access still says "on". LEDGR is running now, so
@@ -137,7 +144,7 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
             listener, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP)
     }
 
-    // The queued wallet notifications, oldest first: one entry per line of the queue file, so
+    // The queued wallet notifications and screens, oldest first: one entry per line of the queue file, so
     // ackNotifs(n) can drop exactly the n lines handed over. A line that doesn't parse comes back as
     // an empty map, which Dart skips; it must not block the lines behind it.
     private fun readNotifs(): List<Map<String, Any?>> {
@@ -146,7 +153,8 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
         return file.readLines().map { line ->
             try {
                 val o = JSONObject(line)
-                mapOf("package" to o.getString("package"), "key" to o.getString("key"),
+                mapOf("source" to o.optString("source", "notif"), // only ScreenReader writes one
+                    "package" to o.getString("package"), "key" to o.getString("key"),
                     "time" to o.getLong("time"), "title" to o.getString("title"), "text" to o.getString("text"))
             } catch (e: JSONException) {
                 emptyMap()

@@ -35,7 +35,7 @@ class Draft {
   /// Set for a message taken from the review queue: saving under its ref means a later import skips it.
   final String? sourceRef;
 
-  /// Where that message came from ('sms' or 'notif'): the other half of its unique key.
+  /// Where that message came from ('sms', 'notif' or 'screen'): the other half of its unique key.
   final String source;
 
   /// The review item to remove once the transaction is saved.

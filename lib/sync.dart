@@ -7,7 +7,7 @@ import 'parser.dart';
 
 const _native = MethodChannel('ledgr/native');
 
-/// One SMS as Android hands it over, or one wallet notification from the listener's queue.
+/// One SMS as Android hands it over, or one wallet notification or screen from the listener's queue.
 class Sms {
   const Sms(this.ref, this.sender, this.body, this.date, {this.source = 'sms'});
 
@@ -20,7 +20,7 @@ class Sms {
   final String body;
   final DateTime date;
 
-  /// 'sms' or 'notif': with [ref], the unique key of what is stored.
+  /// 'sms', 'notif' or 'screen': with [ref], the unique key of what is stored.
   final String source;
 }
 
@@ -29,7 +29,7 @@ class Imported {
   int added = 0;
   int review = 0;
   int ignored = 0;
-  int confirmed = 0; // a text and a notification that reported the same payment: kept once
+  int confirmed = 0; // two sources (screen, text, notification) that reported the same payment: kept once
 
   void add(Imported o) {
     added += o.added;
@@ -69,7 +69,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
         continue;
       }
       final walletId = p == null ? null : await _providerWallet(db, p); // so the review item's form can preselect it
-      if (p != null && await _repeatsText(db, p, walletId!, m, r)) {
+      if (p != null && await _outranked(db, p, walletId!, m, r)) {
         out.confirmed++;
         continue;
       }
@@ -87,10 +87,10 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
           );
       if (row == null) continue;
       out.review++;
-      if (p != null && await _retireNotification(db, p, m, r)) out.confirmed++;
+      if (p != null) out.confirmed += await _retireBelow(db, p, m, r);
     } else {
       final walletId = await _providerWallet(db, p);
-      if (await _repeatsText(db, p, walletId, m, r)) {
+      if (await _outranked(db, p, walletId, m, r)) {
         out.confirmed++;
         continue;
       }
@@ -114,7 +114,7 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
           );
       if (row == null) continue;
       out.added++;
-      if (await _retireNotification(db, p, m, r)) out.confirmed++;
+      out.confirmed += await _retireBelow(db, p, m, r);
       if (r.balanceMinor != null) {
         // The newest quoted balance wins, whatever order the messages arrive in.
         await (db.update(db.wallets)..where(
@@ -143,17 +143,23 @@ Future<int> _providerWallet(AppDatabase db, Provider p) async {
   return db.into(db.wallets).insert(WalletsCompanion.insert(name: p.name, provider: Value(p.key)));
 }
 
-// A bank texts and notifies about the same payment, and the two are one payment (the user's rule, Dec 6: the text
-// is the record and the notification counter-checks it; the screen, if it is ever read, would outrank both). So a
-// notification is dropped when a text already reports its payment, stored or waiting in review, and a text that
-// arrives after its notification deletes the notification's review item. Same wallet, direction and amount, close in time.
+// A payment can be read off the screen, texted and notified, and it is still one payment. The user's rule (Dec 6):
+// the screen is the record, then the text, then the notification, each lower one only counter-checking (_rank). So a
+// message is dropped when a source above it already reports its payment, stored or waiting in review, and one that
+// arrives after a lower source's deletes one of that source's review items. Same wallet, direction and amount, close
+// in time.
 // shortcut: 10 minutes is a guess, and a text later than that is stored as a second payment, so one of the two is
 // ignored by hand; check it once real notifications show how long the texts take. Others: a debit with a fee is
-// stored as principal plus fee, so a notification quoting the principal alone isn't matched; a notification the user
-// already saved is a transaction, not a review item, so a text after it is stored again (marking a saved row needs a
-// column: with the next schema change); and two identical payments within the window with only one text drop both
-// notifications against that one text, so the second payment waits for its own text.
+// stored as principal plus fee, so a notification quoting the principal alone isn't matched; a lower source the user
+// already saved is a transaction, not a review item, so a higher one after it is stored again (marking a saved row
+// needs a column: with the next schema change); two identical payments within the window with only one higher
+// message drop both lower ones against it, so the second payment waits for its own; a screen read is compared by the
+// first rupee amount on it, which may be a balance; and a text that a template reads is dropped for a screen read
+// waiting in review, which the user then saves by hand (no screen template until real screens are seen).
 const _samePayment = Duration(minutes: 10);
+
+/// Highest first: which source is the record when two report one payment.
+const _rank = ['screen', 'sms', 'notif'];
 
 typedef _Payment = ({int minor, String kind});
 
@@ -178,33 +184,44 @@ Future<ReviewItem?> _waiting(AppDatabase db, String source, Provider p, _Payment
   return items.where((i) => providerFor(i.sender)?.key == p.key && _payment(null, i.body) == pay).firstOrNull;
 }
 
-/// Whether [m], a notification, reports a payment that a text already did. False for anything else.
-Future<bool> _repeatsText(AppDatabase db, Provider p, int walletId, Sms m, Parsed? r) async {
-  final pay = m.source == 'notif' ? _payment(r, m.body) : null;
+/// Whether a source ranked above [m]'s already reports its payment, stored or waiting in review. False for a screen.
+Future<bool> _outranked(AppDatabase db, Provider p, int walletId, Sms m, Parsed? r) async {
+  final above = _rank.takeWhile((s) => s != m.source).toList();
+  final pay = above.isEmpty ? null : _payment(r, m.body);
   if (pay == null) return false;
   final stored =
       await (db.select(db.transactions)
             ..where(
               (t) =>
                   t.walletId.equals(walletId) &
-                  t.source.equals('sms') &
+                  t.source.isIn(above) &
                   t.direction.equals(pay.kind) &
                   t.amountMinor.equals(pay.minor) &
                   t.occurredAt.isBetweenValues(m.date.subtract(_samePayment), m.date.add(_samePayment)),
             )
             ..limit(1))
           .getSingleOrNull();
-  return stored != null || await _waiting(db, 'sms', p, pay, m.date) != null;
+  if (stored != null) return true;
+  for (final s in above) {
+    if (await _waiting(db, s, p, pay, m.date) != null) return true;
+  }
+  return false;
 }
 
-/// After a text [m] is stored: deletes the notification waiting in review for the same payment, if there is one.
-/// Only one, so two identical payments keep two items.
-Future<bool> _retireNotification(AppDatabase db, Provider p, Sms m, Parsed? r) async {
-  final pay = m.source == 'sms' ? _payment(r, m.body) : null;
-  final twin = pay == null ? null : await _waiting(db, 'notif', p, pay, m.date);
-  if (twin == null) return false;
-  await (db.delete(db.reviewItems)..where((i) => i.id.equals(twin.id))).go();
-  return true;
+/// After [m] is stored: deletes, for each source ranked below [m]'s, the review item waiting for the same payment.
+/// One per source, so two identical payments keep two items. How many it deleted.
+Future<int> _retireBelow(AppDatabase db, Provider p, Sms m, Parsed? r) async {
+  final below = _rank.skipWhile((s) => s != m.source).skip(1);
+  final pay = below.isEmpty ? null : _payment(r, m.body);
+  if (pay == null) return 0;
+  var retired = 0;
+  for (final s in below) {
+    final twin = await _waiting(db, s, p, pay, m.date);
+    if (twin == null) continue;
+    await (db.delete(db.reviewItems)..where((i) => i.id.equals(twin.id))).go();
+    retired++;
+  }
+  return retired;
 }
 
 /// Puts every review item through the templates again: the ones that now parse become
@@ -258,8 +275,8 @@ Future<Imported> _syncAll(
   return out;
 }
 
-/// Imports what the notification listener queued, then tells it to drop those lines. A crash between
-/// the two imports them again next time, and the unique (source, sourceRef) index absorbs that.
+/// Imports what the notification listener and the screen reader queued, then tells Android to drop those lines. A
+/// crash between the two imports them again next time, and the unique (source, sourceRef) index absorbs that.
 Future<Imported> _drainNotifs(AppDatabase db) async {
   final rows = await _native.invokeListMethod<Map>('readNotifs') ?? [];
   if (rows.isEmpty) return Imported();
@@ -271,7 +288,7 @@ Future<Imported> _drainNotifs(AppDatabase db) async {
           r['package'] as String,
           [r['title'], r['text']].whereType<String>().where((s) => s.isNotEmpty).join('\n'),
           DateTime.fromMillisecondsSinceEpoch(r['time'] as int),
-          source: 'notif',
+          source: r['source'] as String,
         ),
   ]);
   await _native.invokeMethod('ackNotifs', {'count': rows.length});
@@ -283,6 +300,12 @@ Future<bool> notifAccess() async => await _native.invokeMethod<bool>('notifAcces
 
 /// Opens Android's notification-access page: only the user can switch it on.
 Future<void> openNotifAccess() => _native.invokeMethod('openNotifAccess');
+
+/// Is LEDGR's screen reader switched on under Android's Accessibility settings? NayaPay's screens need it.
+Future<bool> screenAccess() async => await _native.invokeMethod<bool>('screenAccess') ?? false;
+
+/// Opens Android's Accessibility settings: only the user can switch the screen reader on.
+Future<void> openScreenAccess() => _native.invokeMethod('openScreenAccess');
 
 Future<Imported> _sync(
   AppDatabase db,

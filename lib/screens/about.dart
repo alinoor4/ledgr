@@ -37,15 +37,21 @@ class AboutScreen extends StatelessWidget {
           'A notification that shows a one-time code is dropped before it is written anywhere. A payment that a text '
           'and a notification both report is normally kept once.',
         ),
-        _para('It does not read your contacts, calls, photos, email or what is on your screen.'),
+        _para(
+          'The NayaPay app\'s screen while you use it, only if you turn on screen reading for LEDGR under Android\'s '
+          'Accessibility settings. Android is asked for NayaPay\'s screens alone, and LEDGR keeps only a screen that '
+          'shows a finished payment (none that shows a one-time code). It never taps or types anything. A payment it '
+          'reads counts over the text and notification for the same payment.',
+        ),
+        _para('It does not read your contacts, calls, photos, email, or any other app\'s screen.'),
         const SectionTitle('Where it goes'),
         _para(
           'The ledger is encrypted with a key that stays in this phone\'s Keystore. It is not backed up, '
           'and LEDGR has no internet permission, so it cannot send anything.',
         ),
         _para(
-          'A wallet notification waits as plain text in LEDGR\'s private storage until the next sync, then '
-          'moves into the encrypted ledger.',
+          'A wallet notification or NayaPay screen waits as plain text in LEDGR\'s private storage until the next '
+          'sync, then moves into the encrypted ledger.',
         ),
         _para(
           'Two things leave the phone, and only when you send them from the share sheet: an export of your '

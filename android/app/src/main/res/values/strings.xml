@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shown on Android's Accessibility page for LEDGR. -->
+    <string name="screen_reader">LEDGR reads the NayaPay app screen while you use it and keeps only a screen that shows a finished payment, so that payment reaches your ledger. It reads no other app, and it has no internet permission.</string>
+</resources>
