@@ -12,13 +12,15 @@ import org.json.JSONObject
  * drain (plan M4). Once the user allows it, Android hands this service every app's notifications,
  * so the package is checked first and nothing else is read from any other app's. One that carries
  * a one-time code (see ONE_TIME_CODE) is dropped before anything is written: the queue is plain text
- * until the next sync.
+ * until the next sync. When Android connects it, it also queues the wallet notifications still in
+ * the shade that were posted while it was down (catchUp).
  */
 class NotifListener : NotificationListenerService() {
 
     // Whether Android has connected this service in this process: MainActivity asks (reconnectListener).
     override fun onListenerConnected() {
         connected = true
+        catchUp()
     }
 
     override fun onListenerDisconnected() {
@@ -26,7 +28,25 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName !in WALLET_APPS) return
+        if (sbn.packageName in WALLET_APPS) queue(sbn)
+    }
+
+    // The listener is down while the phone keeps LEDGR killed (plan M4), and a wallet notification posted then is
+    // still in the shade unless the user cleared it. Queue those posted after the newest one queued, so none is queued
+    // twice. The first run only marks the start: an older build may have queued what the shade holds.
+    private fun catchUp() {
+        val since = prefs().getLong(LAST_QUEUED, -1)
+        if (since < 0) {
+            remember(System.currentTimeMillis())
+            return
+        }
+        activeNotifications
+            ?.filter { it.packageName in WALLET_APPS && it.postTime > since } // the app first, as for a new one
+            ?.sortedBy { it.postTime }
+            ?.forEach(::queue)
+    }
+
+    private fun queue(sbn: StatusBarNotification) {
         if ((sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return // repeats its children
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
@@ -42,9 +62,19 @@ class NotifListener : NotificationListenerService() {
             .put("text", text)
         // This callback and the method channel both run on the main thread, so the file needs no lock.
         queueFile(this).appendText("$line\n")
+        remember(sbn.postTime)
+    }
+
+    private fun prefs() = getSharedPreferences("notif", MODE_PRIVATE)
+
+    // commit, not apply: if LEDGR is killed right after, the next catch-up must not queue this one again.
+    private fun remember(time: Long) {
+        if (time > prefs().getLong(LAST_QUEUED, -1)) prefs().edit().putLong(LAST_QUEUED, time).commit()
     }
 
     companion object {
+        private const val LAST_QUEUED = "lastQueued"
+
         @Volatile var connected = false
             private set
 
