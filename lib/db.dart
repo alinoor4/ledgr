@@ -36,7 +36,7 @@ class Transactions extends Table {
   TextColumn get counterparty => text().nullable()();
   IntColumn get categoryId => integer().references(Categories, #id)();
   DateTimeColumn get occurredAt => dateTime()();
-  TextColumn get source => text()(); // sms | notif | email | screen | manual
+  TextColumn get source => text()(); // sms | notif | email | screen | manual | transfer (a leg LEDGR links: sync.dart)
   TextColumn get sourceRef => text().nullable()();
   TextColumn get rawText => text().nullable()();
   TextColumn get note => text().nullable()();

@@ -8,6 +8,8 @@ import 'package:ledgr/db.dart';
 import 'package:ledgr/screens/analysis.dart';
 import 'package:ledgr/screens/budgets.dart';
 import 'package:ledgr/screens/categories.dart';
+import 'package:ledgr/screens/edit.dart';
+import 'package:ledgr/sync.dart';
 import 'package:ledgr/theme/app_colors.dart';
 import 'package:ledgr/theme/app_theme.dart';
 
@@ -161,5 +163,81 @@ void main() {
       expect(find.text(DateFormat.MMM().format(DateTime(now.year, now.month - i))), findsOneWidget);
     }
     await finish(tester);
+  });
+
+  group('the add form', () {
+    /// Opens [screen] from a button, as the app does, so SAVE has somewhere to go back to.
+    Widget opener(Widget Function() screen) => Builder(
+      builder: (context) => TextButton(
+        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => screen())),
+        child: const Text('OPEN'),
+      ),
+    );
+
+    List<bool> enabled(WidgetTester tester) => [
+      for (final s in tester.widget<SegmentedButton<String>>(find.byType(SegmentedButton<String>)).segments) s.enabled,
+    ];
+
+    testWidgets('the keypad works a sum out, and a transfer needs both wallets', (tester) async {
+      await show(tester, opener(() => const EditScreen()), () async {
+        await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay'));
+      });
+      await tester.tap(find.text('OPEN'));
+      await settle(tester);
+      for (final k in ['4', '5', '0', '+', '−', '5', '0']) {
+        await tester.tap(find.text(k));
+        await tester.pump();
+      }
+      expect(find.text('450−50'), findsOneWidget); // the second operator replaced the first
+      await tester.tap(find.text('='));
+      await tester.pump();
+      expect(find.text('400'), findsOneWidget);
+
+      await tester.tap(find.text('TRANSFER'));
+      await tester.pump();
+      await tester.tap(find.text('SAVE'));
+      await settle(tester);
+      expect(find.text('Pick the two wallets the money moved between'), findsOneWidget);
+      await tester.tap(find.text('To').last); // the button under its label
+      await settle(tester);
+      await tester.tap(find.text('NayaPay'));
+      await settle(tester);
+      await tester.tap(find.text('SAVE'));
+      await settle(tester);
+
+      expect(find.text('OPEN'), findsOneWidget);
+      final rows = (await tester.runAsync(() => d.watchTx().first))!;
+      expect(rows.map((r) => (r.wallet.name, r.tx.direction, r.category.name, r.tx.amountMinor)), [
+        ('NayaPay', 'credit', 'Transfers', 40000),
+        ('Cash', 'debit', 'Transfers', 40000),
+      ]);
+      await finish(tester);
+    });
+
+    testWidgets('a review item can\'t be a transfer until it is saved', (tester) async {
+      await show(tester, const EditScreen(draft: Draft(amountMinor: 50000, sourceRef: 'r1')), () async {});
+      expect(enabled(tester), [true, true, false]); // INCOME, EXPENSE, TRANSFER
+      await finish(tester);
+    });
+
+    testWidgets('a transfer opened on its credit stays a transfer, from the debit\'s wallet', (tester) async {
+      late TxRow credit;
+      await show(tester, opener(() => EditScreen(row: credit)), () async {
+        await saveTransfer(
+          d,
+          fromId: 1,
+          toId: await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay')),
+          minor: 50000,
+          at: DateTime.now(),
+        );
+        credit = (await d.watchTx().first).firstWhere((r) => r.tx.direction == 'credit');
+      });
+      await tester.tap(find.text('OPEN'));
+      await settle(tester);
+      expect(enabled(tester), [false, false, true]);
+      expect(tester.getCenter(find.text('Cash')).dx, lessThan(tester.getCenter(find.text('NayaPay')).dx)); // From, To
+      expect(find.text('500'), findsOneWidget);
+      await finish(tester);
+    });
   });
 }

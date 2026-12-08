@@ -1,11 +1,13 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../categorise.dart';
 import '../db.dart';
 import '../money.dart';
+import '../sync.dart';
+import '../theme/app_colors.dart';
+import '../theme/category_icons.dart';
 import '../widgets.dart';
 
 /// What a message already tells us, to prefill the add form: a review item, or a pasted message.
@@ -42,9 +44,9 @@ class Draft {
   final int? reviewId;
 }
 
-/// Add a transaction (optionally prefilled from a [draft]), or edit and delete [row]. The amount
-/// is typed on the phone's own number keyboard and read through parseMinor, so it is stored as
-/// integer paisa.
+/// Add a transaction (optionally prefilled from a [draft]), or edit and delete [row]: MyMoney's add screen, with its
+/// INCOME | EXPENSE | TRANSFER switch and calculator keypad. The keypad's sum is worked out by evalMinor, so the
+/// amount is stored as integer paisa. A transfer is two linked rows (saveTransfer in sync.dart).
 class EditScreen extends StatefulWidget {
   const EditScreen({super.key, this.row, this.draft});
   final TxRow? row;
@@ -59,6 +61,7 @@ class _EditScreenState extends State<EditScreen> {
     db.select(db.wallets).get(),
     db.select(db.categories).get(),
     db.select(db.merchantCategories).get(),
+    widget.row == null ? Future<Tx?>.value() : transferPeer(db, widget.row!.tx),
   ).wait;
 
   @override
@@ -76,6 +79,7 @@ class _EditScreenState extends State<EditScreen> {
       return _EditForm(
         row: widget.row,
         draft: widget.draft,
+        peer: data.$4,
         wallets: data.$1,
         categories: data.$2,
         merchants: {for (final m in data.$3) m.merchant: names[m.categoryId]!},
@@ -88,12 +92,16 @@ class _EditForm extends StatefulWidget {
   const _EditForm({
     required this.row,
     required this.draft,
+    required this.peer,
     required this.wallets,
     required this.categories,
     required this.merchants,
   });
   final TxRow? row;
   final Draft? draft;
+
+  /// The transfer's other leg, when [row] is one of a linked pair.
+  final Tx? peer;
   final List<Wallet> wallets;
   final List<Category> categories;
 
@@ -104,27 +112,34 @@ class _EditForm extends StatefulWidget {
   State<_EditForm> createState() => _EditFormState();
 }
 
+const _keys = [
+  ['+', '7', '8', '9'],
+  ['−', '4', '5', '6'],
+  ['×', '1', '2', '3'],
+  ['÷', '0', '.', '='],
+];
+const _spoken = {'+': 'plus', '−': 'minus', '×': 'times', '÷': 'divided by', '.': 'point', '=': 'equals'};
+
 class _EditFormState extends State<_EditForm> {
-  final _form = GlobalKey<FormState>();
-  late final _amount = TextEditingController(
-    text: widget.row != null
-        ? plainMinor(widget.row!.tx.amountMinor)
-        : widget.draft?.amountMinor == null
-        ? ''
-        : plainMinor(widget.draft!.amountMinor!),
-  );
+  late String _sum; // what the keypad typed: "450", "450+120.5"
   late final _note = TextEditingController(text: widget.row?.tx.note ?? widget.draft?.note ?? '');
   late final String? _counterparty = widget.row?.tx.counterparty ?? widget.draft?.counterparty;
+  late bool _transfer = widget.peer != null;
+  // Expense or income; in a transfer, whether the row's wallet is the From side (a debit) or the To side.
   late bool _debit = widget.row != null ? widget.row!.tx.direction != 'credit' : widget.draft?.debit ?? true;
   late int _walletId = widget.row?.tx.walletId ?? widget.draft?.walletId ?? widget.wallets.first.id;
+  late int? _otherId = widget.peer?.walletId; // a transfer's other wallet
   late int _categoryId;
   late final int _firstCategoryId; // to tell when the user changes it
   late DateTime _at = widget.row?.tx.occurredAt ?? widget.draft?.at ?? DateTime.now();
   bool _always = false; // "always use this category for <counterparty>"
+  String? _error; // why the last SAVE or = didn't go through
 
   @override
   void initState() {
     super.initState();
+    final minor = widget.row?.tx.amountMinor ?? widget.draft?.amountMinor;
+    _sum = minor == null ? '' : plainMinor(minor);
     _categoryId = widget.row?.tx.categoryId ?? _suggestedCategory();
     _firstCategoryId = _categoryId;
   }
@@ -137,12 +152,22 @@ class _EditFormState extends State<_EditForm> {
 
   @override
   void dispose() {
-    _amount.dispose();
     _note.dispose();
     super.dispose();
   }
 
   int _defaultCategory(bool debit) => widget.categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Income')).id;
+
+  /// A transfer's From wallet ([from]) or To wallet: the row's own wallet is the From side when the row is a debit.
+  int? _side(bool from) => from == _debit ? _walletId : _otherId;
+
+  void _setSide(bool from, int id) {
+    if (from == _debit) {
+      _walletId = id;
+    } else {
+      _otherId = id;
+    }
+  }
 
   Future<void> _pickDate() async {
     final d = await showDatePicker(
@@ -154,14 +179,81 @@ class _EditFormState extends State<_EditForm> {
     if (d != null) setState(() => _at = DateTime(d.year, d.month, d.day, _at.hour, _at.minute));
   }
 
+  Future<void> _pickTime() async {
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at));
+    if (t != null) setState(() => _at = DateTime(_at.year, _at.month, _at.day, t.hour, t.minute));
+  }
+
+  /// MyMoney's pickers: a sheet of [options] (id, icon, name). The id of the one tapped.
+  Future<int?> _sheet(List<(int, Widget, String)> options) => showModalBottomSheet<int>(
+    context: context,
+    builder: (context) => ListView(
+      shrinkWrap: true,
+      children: [
+        for (final (id, icon, name) in options)
+          ListTile(leading: icon, title: Text(name), onTap: () => Navigator.pop(context, id)),
+      ],
+    ),
+  );
+
+  /// One keypad key. A number takes up to 9 digits and 2 decimals, a second operator replaces the first, and = works
+  /// the sum out (evalMinor).
+  void _press(String k) => setState(() {
+    _error = null;
+    if (k == '=') {
+      _error = _amountError;
+      if (_error == null) _sum = plainMinor(evalMinor(_sum)!);
+      return;
+    }
+    final number = RegExp(r'[\d.]*$').firstMatch(_sum)![0]!; // the one being typed
+    if ('+−×÷'.contains(k)) {
+      if (_sum.isNotEmpty) _sum = (number.isEmpty ? _sum.substring(0, _sum.length - 1) : _sum) + k;
+    } else if (k == '.') {
+      if (!number.contains('.')) _sum += number.isEmpty ? '0.' : '.';
+    } else if (number == '0') {
+      _sum = _sum.substring(0, _sum.length - 1) + k;
+    } else if (number.contains('.') ? number.length - number.indexOf('.') <= 2 : number.length < 9) {
+      _sum += k;
+    }
+  });
+
+  void _backspace() => setState(() {
+    _error = null;
+    if (_sum.isNotEmpty) _sum = _sum.substring(0, _sum.length - 1);
+  });
+
+  /// Why the keypad's sum can't be saved, or null.
+  String? get _amountError {
+    final minor = evalMinor(_sum);
+    if (minor == null) return 'Enter an amount like 250 or 250.50';
+    return minor < 0 ? 'The amount must be more than zero' : checkAmount(plainMinor(minor));
+  }
+
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
+    final error =
+        _amountError ??
+        (_transfer && (_otherId == null || _otherId == _walletId)
+            ? 'Pick the two wallets the money moved between'
+            : null);
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    final minor = evalMinor(_sum)!;
     final note = _note.text.trim();
-    final direction = _debit ? 'debit' : 'credit';
-    final minor = parseMinor(_amount.text)!;
     final row = widget.row;
     final draft = widget.draft;
-    if (row == null) {
+    if (_transfer) {
+      await saveTransfer(
+        db,
+        fromId: _side(true)!,
+        toId: _side(false)!,
+        minor: minor,
+        at: _at,
+        note: note.isEmpty ? null : note,
+        row: row?.tx,
+      );
+    } else if (row == null) {
       // A draft from the review queue is saved under its SMS ref, so a later import skips it, and
       // takes its review item with it, in one transaction.
       await db.transaction(() async {
@@ -170,7 +262,7 @@ class _EditFormState extends State<_EditForm> {
             .insert(
               TransactionsCompanion.insert(
                 walletId: _walletId,
-                direction: direction,
+                direction: _debit ? 'debit' : 'credit',
                 amountMinor: minor,
                 categoryId: _categoryId,
                 occurredAt: _at,
@@ -191,7 +283,7 @@ class _EditFormState extends State<_EditForm> {
           .replace(
             row.tx.copyWith(
               walletId: _walletId,
-              direction: direction,
+              direction: _debit ? 'debit' : 'credit',
               amountMinor: minor,
               categoryId: _categoryId,
               occurredAt: _at,
@@ -200,7 +292,7 @@ class _EditFormState extends State<_EditForm> {
           );
     }
     final who = _counterparty;
-    if (_always && who != null) {
+    if (!_transfer && _always && who != null) {
       await db
           .into(db.merchantCategories)
           .insertOnConflictUpdate(
@@ -211,11 +303,16 @@ class _EditFormState extends State<_EditForm> {
   }
 
   Future<void> _delete() async {
+    final linked = widget.peer != null;
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete this transaction?'),
-        content: const Text('It is removed from your ledger.'),
+        title: Text(linked ? 'Delete this transfer?' : 'Delete this transaction?'),
+        content: Text(
+          linked
+              ? 'The rows LEDGR added for it are removed. A payment read from a text or notification stays in your ledger.'
+              : 'It is removed from your ledger.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
           TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('DELETE')),
@@ -223,71 +320,123 @@ class _EditFormState extends State<_EditForm> {
       ),
     );
     if (sure != true) return;
-    await (db.delete(db.transactions)..where((t) => t.id.equals(widget.row!.tx.id))).go();
+    final tx = widget.row!.tx;
+    if (linked) {
+      await deleteTransfer(db, tx);
+    } else {
+      await (db.delete(db.transactions)..where((t) => t.id.equals(tx.id))).go();
+    }
     if (mounted) Navigator.pop(context);
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      leading: const CloseButton(),
-      title: Text(widget.row == null ? 'Add transaction' : 'Edit transaction'),
-      actions: [
-        if (widget.row != null)
-          IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline), tooltip: 'Delete'),
-        TextButton.icon(onPressed: _save, icon: const Icon(Icons.check), label: const Text('SAVE')),
+  /// MyMoney's picker button: [label] over an outlined button that shows the choice, or the label until there is one.
+  Widget _choice(String label, Widget icon, String? name, VoidCallback onPressed) => Expanded(
+    child: Column(
+      children: [
+        Text(label, style: mutedStyle),
+        const SizedBox(height: 4),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: onPressed,
+            icon: icon,
+            label: Text(name ?? label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ),
       ],
     ),
-    body: Form(
-      key: _form,
-      child: ListView(
+  );
+
+  Widget _walletIcon(Wallet? w) =>
+      Icon(Icons.account_balance_wallet, color: walletColors[w?.provider] ?? walletColorFallback);
+
+  /// The wallet button [label], showing wallet [id]; [set] takes the one picked.
+  Widget _walletChoice(String label, int? id, void Function(int) set) {
+    final w = widget.wallets.where((w) => w.id == id).firstOrNull;
+    return _choice(label, _walletIcon(w), w?.name, () async {
+      final picked = await _sheet([for (final w in widget.wallets) (w.id, _walletIcon(w), w.name)]);
+      if (picked != null) setState(() => set(picked));
+    });
+  }
+
+  Widget _key(String k) {
+    final tinted = !'0123456789.'.contains(k);
+    return Padding(
+      padding: const EdgeInsets.all(3),
+      child: OutlinedButton(
+        onPressed: () => _press(k),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(56),
+          padding: EdgeInsets.zero,
+          backgroundColor: tinted ? AppColors.muted : null,
+          foregroundColor: tinted ? AppColors.background : AppColors.text,
+          side: BorderSide(color: tinted ? AppColors.muted : AppColors.border),
+        ),
+        child: Text(k, semanticsLabel: _spoken[k], style: const TextStyle(fontSize: 24)),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final category = widget.categories.firstWhere((c) => c.id == _categoryId);
+    final shown = _sum.isEmpty ? '0' : _sum;
+    return Scaffold(
+      appBar: AppBar(
+        leading: const CloseButton(),
+        title: Text(widget.row == null ? 'Add transaction' : 'Edit transaction'),
+        actions: [
+          if (widget.row != null)
+            IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline), tooltip: 'Delete'),
+          TextButton.icon(onPressed: _save, icon: const Icon(Icons.check), label: const Text('SAVE')),
+        ],
+      ),
+      body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: true, label: Text('EXPENSE')),
-              ButtonSegment(value: false, label: Text('INCOME')),
+          SegmentedButton<String>(
+            segments: [
+              // A linked transfer stays one (delete it to undo it). A review item is saved as its message first.
+              ButtonSegment(value: 'credit', label: const Text('INCOME'), enabled: widget.peer == null),
+              ButtonSegment(value: 'debit', label: const Text('EXPENSE'), enabled: widget.peer == null),
+              ButtonSegment(value: 'transfer', label: const Text('TRANSFER'), enabled: widget.draft?.sourceRef == null),
             ],
-            selected: {_debit},
+            selected: {
+              _transfer
+                  ? 'transfer'
+                  : _debit
+                  ? 'debit'
+                  : 'credit',
+            },
             onSelectionChanged: (s) => setState(() {
+              _transfer = s.first == 'transfer';
+              if (_transfer) return;
+              final debit = s.first == 'debit';
               // The category follows the type unless the user picked one themselves.
-              if (_categoryId == _defaultCategory(_debit)) _categoryId = _defaultCategory(s.first);
-              _debit = s.first;
+              if (_categoryId == _defaultCategory(_debit)) _categoryId = _defaultCategory(debit);
+              _debit = debit;
             }),
           ),
-          const SizedBox(height: 20),
-          TextFormField(
-            controller: _amount,
-            autofocus: widget.row == null && widget.draft?.amountMinor == null,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
-            textAlign: TextAlign.end,
-            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
-            decoration: const InputDecoration(labelText: 'Amount', prefixText: 'Rs '),
-            validator: checkAmount,
-          ),
           const SizedBox(height: 16),
-          DropdownButtonFormField<int>(
-            initialValue: _walletId,
-            decoration: const InputDecoration(labelText: 'Wallet'),
-            items: [for (final w in widget.wallets) DropdownMenuItem(value: w.id, child: Text(w.name))],
-            onChanged: (v) => _walletId = v!,
+          Row(
+            children: _transfer
+                ? [
+                    _walletChoice('From', _side(true), (id) => _setSide(true, id)),
+                    const SizedBox(width: 8),
+                    _walletChoice('To', _side(false), (id) => _setSide(false, id)),
+                  ]
+                : [
+                    _walletChoice('Account', _walletId, (id) => _walletId = id),
+                    const SizedBox(width: 8),
+                    _choice('Category', CategoryDisc(category, size: 24), category.name, () async {
+                      final picked = await _sheet([
+                        for (final c in widget.categories) (c.id, CategoryDisc(c, size: 32), c.name),
+                      ]);
+                      if (picked != null) setState(() => _categoryId = picked);
+                    }),
+                  ],
           ),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<int>(
-            key: ValueKey(_categoryId), // a new key shows the category the type switch just chose
-            initialValue: _categoryId,
-            decoration: const InputDecoration(labelText: 'Category'),
-            items: [
-              for (final c in widget.categories)
-                DropdownMenuItem(
-                  value: c.id,
-                  child: Row(children: [CategoryDisc(c, size: 28), const SizedBox(width: 12), Text(c.name)]),
-                ),
-            ],
-            onChanged: (v) => setState(() => _categoryId = v!),
-          ),
-          if (_counterparty != null && _categoryId != _firstCategoryId)
+          if (!_transfer && _counterparty != null && _categoryId != _firstCategoryId)
             CheckboxListTile(
               value: _always,
               onChanged: (v) => setState(() => _always = v!),
@@ -295,22 +444,59 @@ class _EditFormState extends State<_EditForm> {
               contentPadding: EdgeInsets.zero,
               title: Text('Always use this category for "$_counterparty"'),
             ),
-          const SizedBox(height: 16),
-          InkWell(
-            onTap: _pickDate,
-            child: InputDecorator(
-              decoration: const InputDecoration(labelText: 'Date', suffixIcon: Icon(Icons.calendar_today)),
-              child: Text(DateFormat('EEE, MMM d, y').format(_at)),
-            ),
-          ),
-          const SizedBox(height: 16),
-          TextFormField(
+          const SizedBox(height: 12),
+          TextField(
             controller: _note,
             maxLines: 3,
-            decoration: const InputDecoration(labelText: 'Note (optional)'),
+            decoration: const InputDecoration(hintText: 'Add notes'),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.only(left: 16),
+            decoration: BoxDecoration(
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      shown,
+                      semanticsLabel: 'Amount $shown',
+                      style: const TextStyle(fontSize: 48, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+                IconButton(onPressed: _backspace, icon: const Icon(Icons.backspace_outlined), tooltip: 'Backspace'),
+              ],
+            ),
+          ),
+          if (_error != null)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(_error!, style: const TextStyle(color: AppColors.expense)),
+              ),
+            ),
+          const SizedBox(height: 6),
+          for (final keys in _keys) Row(children: [for (final k in keys) Expanded(child: _key(k))]),
+          Row(
+            children: [
+              Expanded(
+                child: TextButton(onPressed: _pickDate, child: Text(DateFormat('MMM dd, y').format(_at))),
+              ),
+              const SizedBox(height: 24, child: VerticalDivider(color: AppColors.border)),
+              Expanded(
+                child: TextButton(onPressed: _pickTime, child: Text(DateFormat.jm().format(_at))),
+              ),
+            ],
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }

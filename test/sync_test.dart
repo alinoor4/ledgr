@@ -1,6 +1,7 @@
 // Import and sync on the laptop: in-memory drift, and a mock of the Kotlin channel for syncSms.
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -422,6 +423,63 @@ void main() {
         unorderedEquals(['Other', 'Income', 'Other', 'Income', 'Other', 'Income']),
       );
       expect(await d.select(d.merchantCategories).get(), isEmpty);
+    });
+
+    test('a transfer typed in is two linked rows in Transfers, edited and deleted as one', () async {
+      final bank = await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay'));
+      await saveTransfer(d, fromId: 1, toId: bank, minor: 50000, at: seen);
+      final rows = await d.watchTx().first;
+      expect(rows.map((r) => (r.wallet.name, r.tx.direction, r.category.name, r.tx.counterparty)), [
+        ('NayaPay', 'credit', 'Transfers', 'Cash'), // each named after the other wallet
+        ('Cash', 'debit', 'Transfers', 'NayaPay'),
+      ]);
+      expect((await transferPeer(d, rows.last.tx))?.id, rows.first.tx.id);
+      expect(await d.watchTotals(paid, paid.add(const Duration(days: 1))).first, (expense: 0, income: 0));
+      expect((await d.watchBalances().first).first.balance, -50000); // Cash: a transfer does move money
+
+      await saveTransfer(d, fromId: 1, toId: bank, minor: 45000, at: seen, row: rows.first.tx); // opened on the credit
+      expect((await d.select(d.transactions).get()).map((t) => t.amountMinor), [45000, 45000]);
+      await deleteTransfer(d, rows.last.tx);
+      expect(await d.select(d.transactions).get(), isEmpty);
+    });
+
+    test(
+      'a text made a transfer keeps its message and gains the other leg; deleting the transfer files it back',
+      () async {
+        await importMessages(d, [meezanOut(1, '2,500.50', 'HAMZA TARIQ ALI SHAH', 481207)]);
+        final text = (await d.select(d.transactions).get()).single;
+        await saveTransfer(d, fromId: text.walletId, toId: 1, minor: text.amountMinor, at: text.occurredAt, row: text);
+        final rows = await d.watchTx().first;
+        expect(rows.map((r) => (r.wallet.name, r.category.name)), [('Cash', 'Transfers'), ('Meezan', 'Transfers')]);
+        final kept = rows.last.tx;
+        expect(
+          (kept.source, kept.sourceRef, kept.counterparty, kept.rawText),
+          (text.source, text.sourceRef, text.counterparty, text.rawText),
+        );
+        expect((rows.first.tx.source, rows.first.tx.sourceRef), ('transfer', 'peer:${text.id}'));
+
+        await deleteTransfer(d, kept);
+        expect((await d.watchTx().first).map((r) => (r.wallet.name, r.category.name)), [('Meezan', 'Other')]);
+      },
+    );
+
+    test('made a transfer to a wallet whose own message has the other side, a payment takes that row', () async {
+      await importMessages(d, [_push(jazz, 1, sent, seen), _push(naya, 2, received, seen)]);
+      final out = (await d.select(d.transactions).get()).firstWhere((t) => t.direction == 'debit');
+      final into = (await d.select(d.transactions).get()).firstWhere((t) => t.direction == 'credit');
+      await saveTransfer(d, fromId: out.walletId, toId: into.walletId, minor: out.amountMinor, at: seen, row: out);
+      expect((await d.watchTx().first).map((r) => r.category.name), ['Transfers', 'Transfers']); // and no third row
+      expect(await transferPeer(d, out), isNull); // two messages' rows are filed together, never linked
+    });
+
+    test('a text for a transfer the user typed in first adds nothing', () async {
+      final meezan = await d
+          .into(d.wallets)
+          .insert(WalletsCompanion.insert(name: 'Meezan', provider: const Value('meezan')));
+      await saveTransfer(d, fromId: meezan, toId: 1, minor: 250050, at: paid);
+      final r = await importMessages(d, [meezanOut(1, '2,500.50', 'HAMZA TARIQ ALI SHAH', 481207)]);
+      expect((r.added, r.confirmed), (0, 1));
+      expect(await d.select(d.transactions).get(), hasLength(2));
     });
   });
 

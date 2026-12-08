@@ -187,8 +187,9 @@ Future<ReviewItem?> _waiting(AppDatabase db, String source, Provider p, _Payment
   return items.where((i) => providerFor(i.sender)?.key == p.key && _payment(null, i.body) == pay).firstOrNull;
 }
 
-/// Whether [m] adds nothing: another source's message for its payment is already in the ledger (that row takes the
-/// name [m] gives if it has none), or no template read [m] and a source ranked above it waits in review with the payment.
+/// Whether [m] adds nothing: another source's message for its payment, or a leg of a transfer the user saved, is already
+/// in the ledger (that row takes the name [m] gives if it has none), or no template read [m] and a source ranked above it
+/// waits in review with the payment.
 Future<bool> _outranked(
   AppDatabase db,
   Provider p,
@@ -204,7 +205,7 @@ Future<bool> _outranked(
             ..where(
               (t) =>
                   t.walletId.equals(walletId) &
-                  t.source.isIn(_rank.where((s) => s != m.source)) &
+                  t.source.isIn([..._rank, 'transfer'].where((s) => s != m.source)) &
                   t.direction.equals(pay.kind) &
                   t.amountMinor.equals(pay.minor) &
                   t.occurredAt.isBetweenValues(m.date.subtract(_samePayment), m.date.add(_samePayment)),
@@ -276,6 +277,115 @@ Future<int> _retire(AppDatabase db, Provider p, Sms m, Parsed? r) async {
   }
   return retired;
 }
+
+// MyMoney's TRANSFER (plan M6, Dec 8): money the user moved from one wallet to another, as two rows in Transfers, the
+// debit on the wallet it left and the credit on the one it reached. A row read from a message stays itself (its source,
+// ref, name and words). A row LEDGR adds or the user typed in is a 'transfer' row named after the other wallet, and one
+// of those holds the link, `peer:<the other row's id>` as its ref, so the pair is edited and deleted as one.
+
+/// The other leg of [t]'s transfer, or null when [t] is in no linked pair.
+Future<Tx?> transferPeer(AppDatabase db, Tx t) {
+  final ref = t.sourceRef;
+  if (t.source == 'transfer' && ref != null && ref.startsWith('peer:')) {
+    return (db.select(db.transactions)..where((o) => o.id.equals(int.parse(ref.substring(5))))).getSingleOrNull();
+  }
+  return (db.select(
+    db.transactions,
+  )..where((o) => o.source.equals('transfer') & o.sourceRef.equals('peer:${t.id}'))).getSingleOrNull();
+}
+
+/// Saves a transfer of [minor] at [at] from wallet [fromId] to [toId]. [row] is the row the form was opened on: it and
+/// its linked leg are changed in place, a debit being the From side and a credit the To side. A side with no row takes a
+/// message's row already there for it, so a payment that was texted or notified isn't added twice; else it gets a new row.
+Future<void> saveTransfer(
+  AppDatabase db, {
+  required int fromId,
+  required int toId,
+  required int minor,
+  required DateTime at,
+  String? note,
+  Tx? row,
+}) => db.transaction(() async {
+  final transfers = await (db.select(db.categories)..where((c) => c.name.equals('Transfers'))).getSingle();
+  final peer = row == null ? null : await transferPeer(db, row);
+  final legs = <Tx>[];
+  for (final (walletId, direction) in [(fromId, 'debit'), (toId, 'credit')]) {
+    final mine = [?row, ?peer].where((t) => t.direction == direction).firstOrNull;
+    final found = mine == null ? await _messageLeg(db, walletId, direction, minor, at) : null;
+    legs.add(
+      mine != null
+          ? mine.copyWith(
+              walletId: walletId,
+              amountMinor: minor,
+              occurredAt: at,
+              categoryId: transfers.id,
+              note: Value(note),
+              source: _rank.contains(mine.source) ? mine.source : 'transfer', // a typed-in row becomes a leg
+            )
+          : found != null
+          ? found.copyWith(categoryId: transfers.id)
+          : await db
+                .into(db.transactions)
+                .insertReturning(
+                  TransactionsCompanion.insert(
+                    walletId: walletId,
+                    direction: direction,
+                    amountMinor: minor,
+                    categoryId: transfers.id,
+                    occurredAt: at,
+                    source: 'transfer',
+                    note: Value(note),
+                  ),
+                ),
+    );
+  }
+  final names = {for (final w in await db.select(db.wallets).get()) w.id: w.name};
+  for (final (t, other) in [(legs[0], legs[1]), (legs[1], legs[0])]) {
+    final ours = t.source == 'transfer';
+    // The credit holds the link, or the debit when the credit is a message's row. Two messages' rows stay unlinked.
+    final link = ours && (t.direction == 'credit' || other.source != 'transfer') ? 'peer:${other.id}' : null;
+    await db
+        .update(db.transactions)
+        .replace(ours ? t.copyWith(counterparty: Value(names[other.walletId]), sourceRef: Value(link)) : t);
+  }
+});
+
+/// A message's row that is the [direction] side of a transfer of [minor] at [at] on [walletId]: that wallet, direction
+/// and amount within _samePayment, and in no linked pair. The oldest such row.
+Future<Tx?> _messageLeg(AppDatabase db, int walletId, String direction, int minor, DateTime at) async {
+  final rows =
+      await (db.select(db.transactions)
+            ..where(
+              (t) =>
+                  t.walletId.equals(walletId) &
+                  t.source.isIn(_rank) &
+                  t.direction.equals(direction) &
+                  t.amountMinor.equals(minor) &
+                  t.occurredAt.isBetweenValues(at.subtract(_samePayment), at.add(_samePayment)),
+            )
+            ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+          .get();
+  for (final t in rows) {
+    if (await transferPeer(db, t) == null) return t;
+  }
+  return null;
+}
+
+/// Deletes [row]'s transfer: its 'transfer' rows go, and a message's row stays, filed again as its import filed it.
+Future<void> deleteTransfer(AppDatabase db, Tx row) => db.transaction(() async {
+  final categories = await db.select(db.categories).get();
+  final ids = {for (final c in categories) c.name: c.id};
+  final names = {for (final c in categories) c.id: c.name};
+  final merchants = {for (final m in await db.select(db.merchantCategories).get()) m.merchant: names[m.categoryId]!};
+  for (final t in [row, ?await transferPeer(db, row)]) {
+    if (t.source == 'transfer') {
+      await (db.delete(db.transactions)..where((o) => o.id.equals(t.id))).go();
+    } else {
+      final name = categoryName(t.direction, t.counterparty, merchants);
+      await db.update(db.transactions).replace(t.copyWith(categoryId: ids[name] ?? ids['Other']!));
+    }
+  }
+});
 
 /// Puts every review item through the templates again: the ones that now parse become
 /// transactions and the rest come back as review items.
