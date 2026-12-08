@@ -310,88 +310,58 @@ void main() {
         }
       }
     });
-
-    test('the screen reader is handed exactly the wallet apps the listener reads', () {
-      final xml = File('android/app/src/main/res/xml/screen_reader.xml').readAsStringSync();
-      final apps = RegExp(r'android:packageNames="([^"]+)"').firstMatch(xml)!.group(1)!.split(',');
-      expect(apps.toSet(), {for (final p in providers.where((p) => p.channel == 'notif')) ...p.senders});
-      final kotlin = File('android/app/src/main/kotlin/pk/edu/comsats/ledgr/ScreenReader.kt').readAsStringSync();
-      expect(kotlin, contains('!in NotifListener.WALLET_APPS'));
-    });
-
-    test('the screen reader keeps a screen with a success word and an amount, and only that', () {
-      final kotlin = File('android/app/src/main/kotlin/pk/edu/comsats/ledgr/ScreenReader.kt').readAsStringSync();
-      RegExp pattern(String name) =>
-          RegExp(RegExp('$name = Regex\\("""(.+?)"""').firstMatch(kotlin)!.group(1)!, caseSensitive: false);
-      final paid = pattern('PAID'), rupees = pattern('RUPEES');
-      bool kept(String screen) => paid.hasMatch(screen) && rupees.hasMatch(screen);
-      expect(kept('Transfer Successful\nRs. 500\nTo a friend'), isTrue);
-      expect(kept('Payment completed\nPKR 1,250.50'), isTrue);
-      expect(kept('Available balance\nRs 12,000'), isFalse);
-      expect(kept('Payment successful'), isFalse);
-      expect(kept('Unsuccessful\nRs. 500'), isFalse); // \b: "unsuccessful" is not a success
-      // The amount it compares screens by.
-      expect(rupees.firstMatch('Sent successfully\nRs. 1,250.50 to A')!.group(1), '1,250.50');
-    });
   });
 
-  // The layouts of the real Dec 7 transfer from JazzCash to NayaPay, with invented values (see test/corpus.dart).
-  group('a JazzCash receipt, and money moved between the user\'s own wallets', () {
+  // Meezan's texts and NayaPay's notifications name the other side, so a transfer between those two pairs; JazzCash's
+  // notification names no one. Layouts of real messages, invented values (see test/corpus.dart).
+  group('money moved between the user\'s own wallets', () {
     const jazz = 'com.techlogix.mobilinkcustomer', naya = 'com.nayapay.app';
-    const receipt =
-        'December 3,2026 at 14:05\nTransaction Successful\nTransferred via RAAST\nRs. 2,500\n.50\ntransferred to\n'
-        'HAMZA TARIQ ALI SHAH\nAccount # PK******************7731\nNayaPay\nView Details';
     const sent =
         'RAAST Payment\nRs. 2500.5 successfully sent to RAAST IBAN: PK47NAYA0000001234567890 from your JazzCash account.';
     const received =
         'Cha-ching!\nRs. 2,500.50 received from Hamza Tariq Ali Shah. Enjoy the freedom of zero hassle banking.';
     final paid = DateTime(2026, 12, 3, 14, 5);
     final seen = paid.add(const Duration(seconds: 9));
-    Sms screen(int id, DateTime at) =>
-        Sms('screen|$id:${at.millisecondsSinceEpoch}', jazz, receipt, at, source: 'screen');
-
-    test(
-      'the same name paid out of JazzCash and into NayaPay is a transfer, whatever order the three come in',
-      () async {
-        final all = {
-          'screen': screen(1, seen),
-          'notif': _push(jazz, 1, sent, seen),
-          'nayapay': _push(naya, 2, received, paid.add(const Duration(seconds: 16))),
-        };
-        for (final order in [
-          ['screen', 'notif', 'nayapay'],
-          ['notif', 'screen', 'nayapay'], // the notification is stored first and the receipt gives it the name
-          ['nayapay', 'notif', 'screen'],
-        ]) {
-          await d.delete(d.transactions).go();
-          final r = await importMessages(d, [for (final k in order) all[k]!]);
-          expect((r.added, r.confirmed), (2, 1), reason: '$order');
-          final rows = await d.watchTx().first;
-          expect(rows.map((r) => (r.wallet.name, r.category.name, r.tx.amountMinor)), [
-            ('NayaPay', 'Transfers', 250050),
-            ('JazzCash', 'Transfers', 250050),
-          ], reason: '$order');
-          expect(rows.last.tx.counterparty, 'HAMZA TARIQ ALI SHAH', reason: '$order');
-          expect(await d.watchTotals(paid, paid.add(const Duration(days: 1))).first, (expense: 0, income: 0));
-        }
-      },
+    // Meezan's text of a Raast payment out. Its ref is the date plus the TID, so each payment gets a TID of its own.
+    Sms meezanOut(int id, String rupees, String to, int tid) => _sms(
+      id,
+      '8079',
+      'PKR $rupees sent to $to PK47NAYA0000001234567890 as RAAST payment from your AC# xxx4821 of DEMO SC.2 LHR '
+          'on 03-Dec-2026 at 14:05 TID:$tid.',
+      seen,
     );
+
+    test('the same name paid out of one wallet and into another is a transfer, in either order', () async {
+      final out = meezanOut(1, '2,500.50', 'HAMZA TARIQ ALI SHAH', 481207);
+      final into = _push(naya, 2, received, paid.add(const Duration(seconds: 16)));
+      for (final (first, order) in [
+        ('the text', [out, into]),
+        ('the notification', [into, out]),
+      ]) {
+        await d.delete(d.transactions).go();
+        await d.delete(d.merchantCategories).go(); // so this order pairs again, not just finds the name learned
+        expect((await importMessages(d, order)).added, 2, reason: '$first first');
+        final rows = await d.watchTx().first;
+        expect(rows.map((r) => (r.wallet.name, r.category.name, r.tx.amountMinor)), [
+          ('NayaPay', 'Transfers', 250050),
+          ('Meezan', 'Transfers', 250050),
+        ], reason: '$first first');
+        expect(await d.watchTotals(paid, paid.add(const Duration(days: 1))).first, (expense: 0, income: 0));
+      }
+    });
 
     test(
       'the name a transfer shows is learned as the user\'s: payments to it before and after are transfers',
       () async {
-        const toEasypaisa =
-            'December 3,2026 at 13:40\nTransaction Successful\nTransferred to Other Wallet\nRs. 750\n.00\ntransferred to\n'
-            'HAMZA TARIQ ALI SHAH\nAccount # *******4410\nTELENOR MICRO FINANCE BANK LIMITED\nView Details';
         Sms out(int id, String to, DateTime at) =>
             _push(naya, id, 'Send it off\nRs. 50 sent to $to. Your wallet is lighter.', at);
-        // One batch, so the name is learned midway: the receipt before it is filed again, the payment after it uses it.
+        // One batch, so the name is learned midway: the payment before it is filed again, the payment after it uses it.
         await importMessages(d, [
-          Sms('screen|9:1', jazz, toEasypaisa, seen, source: 'screen'), // to a wallet LEDGR doesn't read: no pair
-          screen(1, seen),
-          _push(naya, 2, received, paid.add(const Duration(seconds: 16))),
-          out(3, 'Hamza Tariq Ali Shah', paid.add(const Duration(hours: 2))),
-          out(4, 'Bilal Ahmed', paid.add(const Duration(hours: 2))),
+          out(1, 'Hamza Tariq Ali Shah', DateTime(2026, 12, 3, 13, 40)), // to a wallet LEDGR doesn't read: no pair
+          meezanOut(2, '2,500.50', 'HAMZA TARIQ ALI SHAH', 481207),
+          _push(naya, 3, received, paid.add(const Duration(seconds: 16))),
+          out(4, 'Hamza Tariq Ali Shah', paid.add(const Duration(hours: 2))),
+          out(5, 'Bilal Ahmed', paid.add(const Duration(hours: 2))),
         ]);
         final rows = await d.watchTx().first;
         expect(rows.map((r) => (r.tx.counterparty, r.category.name)), [
@@ -399,56 +369,49 @@ void main() {
           ('Hamza Tariq Ali Shah', 'Transfers'),
           ('Hamza Tariq Ali Shah', 'Transfers'), // the pair
           ('HAMZA TARIQ ALI SHAH', 'Transfers'),
-          ('HAMZA TARIQ ALI SHAH', 'Transfers'), // the Easypaisa receipt, 13:40
+          ('Hamza Tariq Ali Shah', 'Transfers'), // 13:40, before the name was known
         ]);
         expect((await d.select(d.merchantCategories).get()).map((m) => m.merchant), ['hamza tariq ali shah']);
       },
     );
 
-    test('a receipt opened again adds nothing, and an old one finds the payment its notification stored', () async {
-      final later = DateTime(2026, 12, 10, 18);
-      expect((await importMessages(d, [screen(1, seen)])).added, 1);
-      expect((await importMessages(d, [screen(2, later)])).added, 0);
-      expect((await d.select(d.transactions).getSingle()).occurredAt, paid); // the receipt's date, not when it was read
+    test('JazzCash\'s inbox, queued as a screen before Dec 8, is no new payment, not even on Retry all', () async {
+      // The inbox's layout (seen Dec 7): the notifications' own words, newest first, with how long ago.
+      const inbox =
+          'Transactions\nPayment SENT\n2 new\n3rd December\n'
+          'Rs. 2500.5 successfully sent to RAAST IBAN: PK47NAYA0000001234567890 from your JazzCash account.\n5m ago\n'
+          'Rs. 300 successfully sent to RAAST IBAN: PK47NAYA0000001234567890 from your JazzCash account.\n2 days ago';
+      Sms list(int id, DateTime at) =>
+          Sms('screen|$id:${at.millisecondsSinceEpoch}', jazz, inbox, at, source: 'screen');
+      expect((await importMessages(d, [list(1, paid.add(const Duration(hours: 1)))])).review, 1);
+      expect((await retryReview(d)).review, 1);
+      expect(await d.select(d.transactions).get(), isEmpty);
 
-      await d.delete(d.transactions).go();
+      // Within 10 minutes of the payment its notification stored, it is dropped as that payment.
       await importMessages(d, [_push(jazz, 1, sent, seen)]);
-      final old = await importMessages(d, [screen(3, later)]);
-      expect((old.added, old.confirmed), (0, 1));
-      expect((await d.select(d.transactions).getSingle()).counterparty, 'HAMZA TARIQ ALI SHAH');
+      final r = await importMessages(d, [list(2, paid.add(const Duration(minutes: 5)))]);
+      expect((r.added, r.review, r.confirmed), (0, 0, 1));
     });
 
-    test(
-      'JazzCash\'s notification inbox on screen is no new payment: review, or dropped as its newest stored',
-      () async {
-        // The inbox's layout (seen Dec 7): the notifications' own words, newest first, with how long ago.
-        const inbox =
-            'Transactions\nPayment SENT\n2 new\n3rd December\n'
-            'Rs. 2500.5 successfully sent to RAAST IBAN: PK47NAYA0000001234567890 from your JazzCash account.\n5m ago\n'
-            'Rs. 300 successfully sent to RAAST IBAN: PK47NAYA0000001234567890 from your JazzCash account.\n2 days ago';
-        Sms list(int id, DateTime at) =>
-            Sms('screen|$id:${at.millisecondsSinceEpoch}', jazz, inbox, at, source: 'screen');
-        expect((await importMessages(d, [list(1, paid.add(const Duration(hours: 1)))])).review, 1);
-        expect(await d.select(d.transactions).get(), isEmpty);
-
-        await importMessages(d, [_push(jazz, 1, sent, seen)]);
-        final r = await importMessages(d, [list(2, paid.add(const Duration(minutes: 5)))]);
-        expect((r.added, r.review, r.confirmed), (0, 0, 1));
-      },
-    );
-
-    test('money out to one name and in from another, or out and back in one wallet, is not a transfer', () async {
+    test('a leg with no name, another name, or out and back in one wallet is not a transfer', () async {
       await importMessages(d, [
-        screen(1, seen),
-        _push(naya, 2, received.replaceFirst('Hamza Tariq Ali Shah', 'Bilal Ahmed'), seen),
+        _push(jazz, 1, sent, seen), // JazzCash names no one, so its leg can't pair with NayaPay's
+        _push(naya, 2, received, seen),
+        meezanOut(3, '300.00', 'HAMZA TARIQ ALI SHAH', 481208), // out to one name, in from another
+        _push(
+          naya,
+          4,
+          'Cha-ching!\nRs. 300 received from Bilal Ahmed. Enjoy the freedom of zero hassle banking.',
+          seen,
+        ),
         _sms(
-          3,
+          5,
           '8079',
           'PKR 750.00 sent to Z.ABBAS PK12DEMOxx345 as RAAST payment from your AC# xxx4821 of DEMO SC.2 LHR on 04-Nov-2026 at 14:07 TID:481203.',
           seen,
         ),
         _sms(
-          4,
+          6,
           '8079',
           'PKR 750.00 received from Z.ABBAS AC# PK12DEMOxx345 as RAAST payment to your AC# xxx4821 of DEMO SC.2 LHR on 04-Nov-2026 at 14:09 TID:481205.',
           seen,
@@ -456,8 +419,9 @@ void main() {
       ]);
       expect(
         (await d.watchTx().first).map((r) => r.category.name),
-        unorderedEquals(['Other', 'Income', 'Other', 'Income']),
+        unorderedEquals(['Other', 'Income', 'Other', 'Income', 'Other', 'Income']),
       );
+      expect(await d.select(d.merchantCategories).get(), isEmpty);
     });
   });
 
@@ -617,7 +581,7 @@ void main() {
       },
     );
 
-    test('a queued NayaPay screen arrives as a screen read and takes its notification\'s place', () async {
+    test('a screen left in the queue from before Dec 8 is not read, and takes its notification\'s place', () async {
       Map<String, Object?> line(String source, String key, String text) => {
         'source': source,
         'package': 'com.nayapay.app',

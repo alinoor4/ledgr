@@ -6,18 +6,18 @@
 // dumps stay in private/. When adding a case, replace names, phone numbers, account numbers and
 // transaction IDs with fakes of the same length and shape, and change nothing else.
 //
-// Covered: Mashreq NEO (8025), Meezan (8079) and the JazzCash promos by text; by app, JazzCash's receipt
-// screen and payment notification and NayaPay's money-in and money-out notifications. No JazzCash
-// payment text has turned up in the inbox so far.
+// Covered: Mashreq NEO (8025), Meezan (8079) and the JazzCash promos by text; by app, JazzCash's payment
+// notification and NayaPay's money-in and money-out notifications. No JazzCash payment text has turned up
+// in the inbox so far.
 
 class Case {
-  const Case(this.sender, this.body, this.kind, {this.amountMinor, this.counterparty, this.balanceMinor, this.at});
+  const Case(this.sender, this.body, this.kind, {this.amountMinor, this.counterparty, this.balanceMinor});
 
-  /// The exact SMS address, or the app's package name for a notification or a screen.
+  /// The exact SMS address, or the app's package name for a notification.
   final String sender;
 
   /// Pasted between r''' and ''' so quotes, $ and line breaks survive. A notification is its title, a line
-  /// break and its text, as the queue's lines are joined; a screen is one line per view.
+  /// break and its text, as the queue's lines are joined.
   final String body;
 
   /// 'debit' (fees too), 'credit' (reversals too), 'ignore' (OTP, promo, failed payment: no money
@@ -31,9 +31,6 @@ class Case {
 
   /// The balance the message quotes, in paisa.
   final int? balanceMinor;
-
-  /// The payment's own date, where the message writes it (a receipt): 'yyyy-mm-dd hh:mm'.
-  final String? at;
 }
 
 const corpus = <Case>[
@@ -312,48 +309,7 @@ const corpus = <Case>[
     'ignore',
   ),
 
-  // JazzCash's receipt screen and its notification, of one Raast transfer out (seen Dec 7). The receipt
-  // has the paisa in a view of their own and names who was paid; the notification only the IBAN. The two
-  // words masked in the receipt's last lines are made up.
-  Case(
-    'com.techlogix.mobilinkcustomer',
-    r'''December 3,2026 at 14:05
-Transaction Successful
-Transferred via RAAST
-Rs. 2,500
-.50
-transferred to
-HAMZA TARIQ ALI SHAH
-Account # PK******************7731
-NayaPay
-View Details
-Proudly sent via
-Never share your MPIN with anyone''',
-    'debit',
-    amountMinor: 250050,
-    counterparty: 'HAMZA TARIQ ALI SHAH',
-    at: '2026-12-03 14:05',
-  ),
-  // The same receipt for a transfer to another wallet; the words of the bank's name were masked and are made up.
-  Case(
-    'com.techlogix.mobilinkcustomer',
-    r'''December 5,2026 at 09:12
-Transaction Successful
-Transferred to Other Wallet
-Rs. 750
-.00
-transferred to
-HAMZA TARIQ ALI SHAH
-Account # *******4410
-TELENOR MICRO FINANCE BANK LIMITED
-View Details
-Proudly sent via
-Never share your MPIN with anyone''',
-    'debit',
-    amountMinor: 75000,
-    counterparty: 'HAMZA TARIQ ALI SHAH',
-    at: '2026-12-05 09:12',
-  ),
+  // JazzCash's notification of a Raast transfer out (seen Dec 7): it names only the IBAN, not who was paid.
   Case(
     'com.techlogix.mobilinkcustomer',
     r'''RAAST Payment

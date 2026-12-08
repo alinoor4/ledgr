@@ -223,18 +223,6 @@ class SyncScreen extends StatelessWidget {
           check: notifAccess,
           open: openNotifAccess,
         ),
-        const _Access(
-          icon: Icons.visibility_outlined,
-          name: 'Screen reading',
-          about:
-              'While you use the NayaPay, JazzCash, Meezan or Mashreq NEO app, LEDGR reads its screen and keeps one that '
-              'shows a finished payment, checked against that payment\'s text and notification. Android warns that LEDGR '
-              'could see and control your screen; it is handed those four apps\' screens only, and it changes nothing on '
-              'them. If one of them refuses to open or warns while this is on, turn it off: LEDGR then goes by texts and '
-              'notifications.',
-          check: screenAccess,
-          open: openScreenAccess,
-        ),
         const _PasteBox(),
         SectionTitle(
           'Needs a look',
@@ -259,7 +247,7 @@ class SyncScreen extends StatelessWidget {
   }
 }
 
-/// Where a channel that needs the user's switch in Android's settings stands (notification access, screen reading).
+/// Where a channel that needs the user's switch in Android's settings stands (notification access).
 /// Only the user can switch it on, on Android's own page; this tile opens it and looks again when the user comes back.
 class _Access extends StatefulWidget {
   const _Access({required this.icon, required this.name, required this.about, required this.check, required this.open});

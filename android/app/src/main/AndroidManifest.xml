@@ -45,18 +45,6 @@
                 <action android:name="android.service.notification.NotificationListenerService"/>
             </intent-filter>
         </service>
-        <!-- The wallet apps' payment screens (M6). Only the system can bind it, and it does so only after the user
-             switches LEDGR on under Android's Accessibility settings; res/xml/screen_reader.xml limits it to those apps. -->
-        <service
-            android:name=".ScreenReader"
-            android:exported="true"
-            android:label="LEDGR"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService"/>
-            </intent-filter>
-            <meta-data android:name="android.accessibilityservice" android:resource="@xml/screen_reader"/>
-        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

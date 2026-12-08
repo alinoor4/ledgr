@@ -53,14 +53,15 @@ void main() {
     }
   }, skip: files.isEmpty ? 'no exports in private/' : null);
 
-  // Copies of the listener's queue (one JSON line per notification or screen), read as _drainNotifs reads them.
+  // Copies of the listener's queue (one JSON line per notification; screens too, before Dec 8), read as _drainNotifs
+  // reads them.
   final queues = [
     if (Directory('private').existsSync())
       for (final f in Directory('private').listSync(recursive: true))
         if (f is File && f.path.endsWith('.jsonl')) f,
   ];
 
-  test('how the parser reads the queued notifications and screens', () {
+  test('how the parser reads the queued notifications', () {
     for (final f in queues) {
       // ignore: avoid_print
       print(f.uri.pathSegments.last);
@@ -76,16 +77,14 @@ void main() {
         }
         final body = [o['title'], o['text']].whereType<String>().where((s) => s.isNotEmpty).join('\n');
         final p = providerFor(o['package'] as String);
-        final parsed = p == null ? null : parse(p, body);
-        // As importMessages: a screen without its payment's date (an inbox, a list) is not taken as read.
-        final r = o['source'] == 'screen' && parsed?.kind != 'ignore' && parsed?.at == null ? null : parsed;
-        final at = DateTime.fromMillisecondsSinceEpoch(o['time'] as int);
+        // As importMessages: a screen (queued before Dec 8) is never read by a template.
+        final r = p == null || o['source'] == 'screen' ? null : parse(p, body);
         if (r != null && r.kind != 'ignore') read.add((key: p!.key, r: r));
         // ignore: avoid_print
         print(
           '  ${i + 1}: ${o['source']} ${p?.key} → ${r?.kind ?? (mentionsAmount(body) ? 'review' : 'dropped')}'
           '${r == null ? '' : ', amount = first figure: ${r.amountMinor == findAmount(body)}, '
-                    'named: ${r.counterparty != null}, own date minus queue time: ${r.at?.difference(at).inMinutes} min'}',
+                    'named: ${r.counterparty != null}'}',
         );
       }
       // A payment out to a name and one in from the same name, in two wallets: the user moving their own money.

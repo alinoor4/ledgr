@@ -7,7 +7,7 @@ import 'parser.dart';
 
 const _native = MethodChannel('ledgr/native');
 
-/// One SMS as Android hands it over, or one wallet notification or screen from the listener's queue.
+/// One SMS as Android hands it over, or one wallet notification from the listener's queue.
 class Sms {
   const Sms(this.ref, this.sender, this.body, this.date, {this.source = 'sms'});
 
@@ -20,7 +20,7 @@ class Sms {
   final String body;
   final DateTime date;
 
-  /// 'sms', 'notif' or 'screen': with [ref], the unique key of what is stored.
+  /// 'sms' or 'notif' ('screen' from before Dec 8): with [ref], the unique key of what is stored.
   final String source;
 }
 
@@ -29,7 +29,7 @@ class Imported {
   int added = 0;
   int review = 0;
   int ignored = 0;
-  int confirmed = 0; // two sources (screen, text, notification) that reported the same payment: kept once
+  int confirmed = 0; // two sources (a text and a notification) that reported the same payment: kept once
 
   void add(Imported o) {
     added += o.added;
@@ -56,16 +56,11 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
   final ids = {for (final c in categories) c.name: c.id};
   final names = {for (final c in categories) c.id: c.name};
   final merchants = {for (final m in await db.select(db.merchantCategories).get()) m.merchant: names[m.categoryId]!};
-  for (final msg in msgs) {
-    final p = providerFor(msg.sender);
-    final read = p == null ? null : parse(p, msg.body);
-    // A screen can show old payments (JazzCash's notification inbox lists them in its notifications' words): it is
-    // taken as read only when its template finds the payment's own date on it. Any other waits in review like an
-    // unread screen, or is dropped as a payment already stored. shortcut: so opening that inbox adds a review item
-    // unless its newest payment is stored and within 10 minutes; drop list screens outright if that gets noisy.
-    final r = msg.source == 'screen' && read?.kind != 'ignore' && read?.at == null ? null : read;
-    // A receipt on screen may be an old one opened again: the date written on it is when its payment happened.
-    final m = r?.at == null ? msg : Sms(msg.ref, msg.sender, msg.body, r!.at!, source: msg.source);
+  for (final m in msgs) {
+    final p = providerFor(m.sender);
+    // Screen reading was removed on Dec 8. A screen still queued or waiting in review from before is never read by a
+    // template: a list screen (JazzCash's notification inbox) shows old payments in their notifications' words.
+    final r = p == null || m.source == 'screen' ? null : parse(p, m.body);
     if (r?.kind == 'ignore') {
       out.ignored++;
     } else if (p == null || r == null) {
@@ -152,22 +147,21 @@ Future<int> _providerWallet(AppDatabase db, Provider p) async {
   return db.into(db.wallets).insert(WalletsCompanion.insert(name: p.name, provider: Value(p.key)));
 }
 
-// A payment can be read off the screen, texted and notified, and it is still one payment. The user's rule (Dec 6):
-// the screen is the record, then the text, then the notification, each lower one only counter-checking (_rank). Read
-// with what LEDGR can do today, that means: a payment already in the ledger is not added again from another source; a
-// message a template reads goes into the ledger and retires the others waiting in review (a review item can't; only
-// JazzCash's receipt has a screen template so far); and between unread ones the rank decides, the lower one being
-// dropped or retired. Same wallet, direction and amount, close in time.
+// A payment can be texted and notified, and it is still one payment. The user's rule (Dec 6): the text is the record
+// and the notification only counter-checks it (_rank). Read with what LEDGR can do today, that means: a payment
+// already in the ledger is not added again from another source; a message a template reads goes into the ledger and
+// retires the others waiting in review; and between unread ones the rank decides, the lower one being dropped or
+// retired. Same wallet, direction and amount, close in time.
 // shortcut: 10 minutes is a guess, and a text later than that is stored as a second payment, so one of the two is
 // ignored by hand; check it once real notifications show how long the texts take. Others: a debit with a fee is
-// stored as principal plus fee, so a notification quoting the principal alone isn't matched; one stored row stands for
-// every later message of its amount in the window, so a second identical payment within it shows up only through its
-// own text (texts of the same source are never matched; marking a matched row needs a column: with the next schema
-// change); and an unread screen is compared by the first rupee amount on it, which may be a balance, or miss its paisa
-// when they stand in a view of their own.
+// stored as principal plus fee, so a notification quoting the principal alone isn't matched; and one stored row stands
+// for every later message of its amount in the window, so a second identical payment within it shows up only through
+// its own text (texts of the same source are never matched; marking a matched row needs a column: with the next schema
+// change).
 const _samePayment = Duration(minutes: 10);
 
-/// Highest first: which source is the record when two report one payment.
+/// Highest first: which source is the record when two report one payment. 'screen' stays first for what was read off
+/// the screen before Dec 8: its stored rows still hold their payments, and a template-read message retires its items.
 const _rank = ['screen', 'sms', 'notif'];
 
 typedef _Payment = ({int minor, String kind});
@@ -218,7 +212,7 @@ Future<bool> _outranked(
             ..limit(1))
           .getSingleOrNull();
   if (stored != null) {
-    // A notification stored first may name no one where the receipt does: keep the name, a transfer may hang on it.
+    // The row stored first may name no one where this message does: keep the name, a transfer may hang on it.
     if (stored.counterparty == null && r?.counterparty != null) {
       final named = stored.copyWith(counterparty: Value(r!.counterparty));
       await db.update(db.transactions).replace(named);
@@ -334,7 +328,7 @@ Future<Imported> _syncAll(
   return out;
 }
 
-/// Imports what the notification listener and the screen reader queued, then tells Android to drop those lines. A
+/// Imports what the notification listener queued, then tells Android to drop those lines. A
 /// crash between the two imports them again next time, and the unique (source, sourceRef) index absorbs that.
 Future<Imported> _drainNotifs(AppDatabase db) async {
   final rows = await _native.invokeListMethod<Map>('readNotifs') ?? [];
@@ -359,12 +353,6 @@ Future<bool> notifAccess() async => await _native.invokeMethod<bool>('notifAcces
 
 /// Opens Android's notification-access page: only the user can switch it on.
 Future<void> openNotifAccess() => _native.invokeMethod('openNotifAccess');
-
-/// Is LEDGR's screen reader switched on under Android's Accessibility settings? NayaPay's screens need it.
-Future<bool> screenAccess() async => await _native.invokeMethod<bool>('screenAccess') ?? false;
-
-/// Opens Android's Accessibility settings: only the user can switch the screen reader on.
-Future<void> openScreenAccess() => _native.invokeMethod('openScreenAccess');
 
 Future<Imported> _sync(
   AppDatabase db,

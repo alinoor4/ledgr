@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Shown on Android's Accessibility page for LEDGR. -->
-    <string name="screen_reader">LEDGR reads the NayaPay, JazzCash, Meezan and Mashreq NEO app screens while you use them and keeps only a screen that shows a finished payment, so that payment reaches your ledger. It reads no other app, and it has no internet permission. If one of those apps refuses to open while this is on, turn it off: LEDGR then goes by texts and notifications.</string>
-</resources>

@@ -33,8 +33,7 @@ void main() {
                 r.kind == c.kind &&
                 r.amountMinor == c.amountMinor &&
                 r.counterparty == c.counterparty &&
-                r.balanceMinor == c.balanceMinor &&
-                r.at?.toString().substring(0, 16) == c.at;
+                r.balanceMinor == c.balanceMinor;
       if (good) {
         ok[p.key] = (ok[p.key] ?? 0) + 1;
       } else {
@@ -82,14 +81,6 @@ void main() {
     expect(findTotal('You paid Rs. 1,250.50 today'), 125050);
     expect(findTotal('Total items: 3, Rs 90'), 9000); // the 3 is not an amount
     expect(findTotal('Total: USD 20'), isNull); // not a rupee amount, so it is not read as one
-  });
-
-  test('a JazzCash receipt is keyed on its own date, and one whose date can\'t be read goes to review', () {
-    final p = providerFor('com.techlogix.mobilinkcustomer')!;
-    final receipt = corpus.firstWhere((c) => c.at != null).body;
-    expect(parse(p, receipt)!.ref, startsWith('December 3,2026 at 14:05 Transaction Successful'));
-    expect(parse(p, corpus.firstWhere((c) => c.body.startsWith('RAAST')).body)!.ref, isNull);
-    expect(parse(p, receipt.replaceFirst('December', 'Decembre')), isNull);
   });
 
   test('a Meezan message with a TID has its date and TID as reference, and one without has none', () {
