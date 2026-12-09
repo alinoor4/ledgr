@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -9,20 +11,26 @@ import '../theme/app_colors.dart';
 import '../widgets.dart';
 import 'edit.dart';
 
-bool _syncing = false;
+Completer<void>? _busy; // the run in progress
 
 /// Pulling down on a tab and "Sync now" both end up here: ask for SMS access if LEDGR doesn't have
-/// it, sync, and say what happened. One run at a time.
-Future<void> runSync(BuildContext context) async {
-  if (_syncing) return;
-  _syncing = true;
-  final messenger = ScaffoldMessenger.of(context);
+/// it, sync, and say what happened. One run at a time. LEDGR also calls it [quiet] each time it opens and
+/// whenever a notification is queued: that run never asks for anything, speaks only when it found
+/// something and fails without a word (a pull-down shows why).
+Future<void> runSync(BuildContext context, {bool quiet = false}) async {
+  final messenger = ScaffoldMessenger.of(context); // before the first await, while the context is surely there
+  // Every run waits its turn, a quiet one too: the notification that poked it may have been queued after the run in
+  // progress read the queue, and dropping out would leave it there until the next open.
+  while (_busy != null) {
+    await _busy!.future;
+  }
+  final mine = _busy = Completer<void>();
   void say(String text, {SnackBarAction? action}) => messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text), action: action));
   try {
     if (!await Permission.sms.isGranted) {
-      if (!context.mounted || !await _explain(context)) return;
+      if (quiet || !context.mounted || !await _explain(context)) return;
       final status = await Permission.sms.request();
       if (!status.isGranted) {
         say(
@@ -40,11 +48,12 @@ Future<void> runSync(BuildContext context) async {
       askHistory: () => _askHistory(context),
       askSenders: (senders) => _askSenders(context, senders),
     );
-    say(result.summary);
+    if (!quiet || result.changed) say(result.summary);
   } catch (e) {
-    say('Sync failed: $e'); // never a message text: errors here come from Android or the database
+    if (!quiet) say('Sync failed: $e'); // never a message text: errors here come from Android or the database
   } finally {
-    _syncing = false;
+    _busy = null;
+    mine.complete();
   }
 }
 
@@ -222,6 +231,16 @@ class SyncScreen extends StatelessWidget {
               'every app\'s; LEDGR keeps only those four apps\' and drops the rest before reading them.',
           check: notifAccess,
           open: openNotifAccess,
+        ),
+        const Padding(
+          padding: EdgeInsets.only(bottom: 8),
+          child: Text(
+            'Payments stop arriving after the phone has been idle for a while? Allow LEDGR to start automatically in '
+            'the phone\'s app or battery settings (the name differs by brand). LEDGR reconnects whenever you open it. '
+            'On Android 13 or newer the switch can be greyed out for an app installed from a file: open LEDGR\'s App '
+            'info, tap ⋮ and choose "Allow restricted settings".',
+            style: mutedStyle,
+          ),
         ),
         const _PasteBox(),
         SectionTitle(

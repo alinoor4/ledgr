@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'db.dart';
@@ -12,7 +14,7 @@ import 'screens/preferences.dart';
 import 'screens/records.dart';
 import 'screens/sync.dart';
 import 'screens/wallets.dart';
-import 'sync.dart' show takeShare;
+import 'sync.dart' show takeShare, whenQueued;
 import 'theme/app_theme.dart';
 
 void main() => runApp(const LedgrApp());
@@ -43,23 +45,40 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   int _tab = 0;
   final _lockOn = db.watchLockOn(); // opened once: a new stream on every rebuild would restart the StreamBuilder
+  Timer? _queued;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _openShared(); // LEDGR was started by a share
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sync()); // runSync wants the finished tree
+    whenQueued(() {
+      _queued?.cancel();
+      _queued = Timer(const Duration(seconds: 1), _sync); // a burst of notifications is one sync
+    });
   }
 
   @override
   void dispose() {
+    whenQueued(null);
+    _queued?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _openShared(); // a share into the running app brings it forward
+    if (state == AppLifecycleState.resumed) {
+      _openShared(); // a share into the running app brings it forward
+      _sync();
+    }
+  }
+
+  /// The quiet sync: when LEDGR opens or comes back, and when the notification listener queues something. It reads
+  /// SMS and imports the queued notifications, so Records is current without a pull-down.
+  void _sync() {
+    if (mounted) runSync(context, quiet: true);
   }
 
   /// The form opens under the lock screen if LEDGR is locked, and is there once it is unlocked.

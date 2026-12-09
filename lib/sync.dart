@@ -38,7 +38,9 @@ class Imported {
     confirmed += o.confirmed;
   }
 
-  String get summary => added + review + confirmed == 0
+  bool get changed => added + review + confirmed > 0;
+
+  String get summary => !changed
       ? 'Nothing new'
       : [
           if (added > 0) '$added new',
@@ -510,6 +512,16 @@ Future<Imported> _drainNotifs(AppDatabase db) async {
   await _native.invokeMethod('ackNotifs', {'count': rows.length});
   return out;
 }
+
+/// Calls [onQueued] each time the notification listener queues a payment while LEDGR is open, which includes
+/// the ones it catches up on after Android reconnects it; null stops it. One handler at a time.
+void whenQueued(void Function()? onQueued) => _native.setMethodCallHandler(
+  onQueued == null
+      ? null
+      : (call) async {
+          if (call.method == 'queued') onQueued();
+        },
+);
 
 /// Is LEDGR on Android's list of apps allowed to read notifications? The notification channel needs it.
 Future<bool> notifAccess() async => await _native.invokeMethod<bool>('notifAccess') ?? false;

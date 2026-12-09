@@ -13,6 +13,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.Executors
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -23,11 +24,26 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
     // Text another app shared with LEDGR (an emailed receipt), kept until Dart takes it.
     private var share: Map<String, String>? = null
 
+    // The SMS queries run here: LEDGR syncs every time it is opened, and a big inbox is slow on this phone.
+    private val worker = Executors.newSingleThreadExecutor()
+
+    // Tells Dart (on the main thread) that the listener queued a notification, so it is imported at once.
+    private val tellDart: () -> Unit = {
+        runOnUiThread { channel?.invokeMethod("queued", null) }
+    }
+    private var channel: MethodChannel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Release only: FLAG_SECURE also blacks out screenshots, recordings and screen mirroring.
         if (!debuggable) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         keepShare(intent)
+    }
+
+    override fun onDestroy() {
+        if (onQueued === tellDart) onQueued = null // a newer instance may have taken over already
+        worker.shutdown()
+        super.onDestroy()
     }
 
     // launchMode singleTask: a share into the running app arrives here, not in a second instance.
@@ -52,34 +68,56 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ledgr/native")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "readSms" -> result.success(readSms(
-                        call.argument<Number>("afterMs")!!.toLong(),
-                        call.argument<List<String>>("senders")!!))
-                    "newSenders" -> result.success(newSenders(
-                        call.argument<Number>("afterMs")!!.toLong(),
-                        call.argument<List<String>>("known")!!))
-                    "takeShare" -> { result.success(share); share = null }
-                    "notifAccess" -> result.success(notifAccess())
-                    "openNotifAccess" -> {
-                        startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
-                        result.success(null)
-                    }
-                    "readNotifs" -> result.success(readNotifs())
-                    "ackNotifs" -> {
-                        ackNotifs(call.argument<Number>("count")!!.toInt())
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ledgr/native")
+        onQueued = tellDart
+        channel!!.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "readSms" -> {
+                    val afterMs = call.argument<Number>("afterMs")!!.toLong()
+                    val senders = call.argument<List<String>>("senders")!!
+                    background(result) { readSms(afterMs, senders) }
                 }
+                "newSenders" -> {
+                    val afterMs = call.argument<Number>("afterMs")!!.toLong()
+                    val known = call.argument<List<String>>("known")!!
+                    background(result) { newSenders(afterMs, known) }
+                }
+                "takeShare" -> { result.success(share); share = null }
+                "notifAccess" -> result.success(notifAccess())
+                "openNotifAccess" -> {
+                    startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
+                    result.success(null)
+                }
+                "readNotifs" -> result.success(readNotifs())
+                "ackNotifs" -> {
+                    ackNotifs(call.argument<Number>("count")!!.toInt())
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        if (onQueued === tellDart) onQueued = null
+        channel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    // Runs [work] on the worker thread and answers on the main thread, where a channel reply has to be sent.
+    // Only the SMS queries go through here; the notification queue file stays on the main thread because
+    // NotifListener appends to it without a lock (see queue()).
+    private fun background(result: MethodChannel.Result, work: () -> Any?) = worker.execute {
+        try {
+            val answer = work()
+            runOnUiThread { result.success(answer) }
+        } catch (e: Exception) {
+            runOnUiThread { result.error("native", e.message, null) }
+        }
     }
 
     // Wallet SMS newer than afterMs, oldest first. The sender filter runs inside Android's
     // query, so other messages never reach LEDGR.
-    // shortcut: runs on the main thread; move it to a background thread if the 6-month import stutters.
     private fun readSms(afterMs: Long, senders: List<String>): List<Map<String, Any?>> {
         if (senders.isEmpty()) return emptyList()
         val where = "date > ? AND address IN (${senders.joinToString(",") { "?" }})"
@@ -163,5 +201,10 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
         val tmp = File(file.path + ".tmp")
         tmp.writeText(file.readLines().drop(count).joinToString("") { "$it\n" })
         tmp.renameTo(file) // one step: a crash can't leave half a queue
+    }
+
+    companion object {
+        // NotifListener calls this after it queues a notification: null unless a LEDGR window is open.
+        @Volatile var onQueued: (() -> Unit)? = null
     }
 }

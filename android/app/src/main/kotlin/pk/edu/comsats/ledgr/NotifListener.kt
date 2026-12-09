@@ -63,6 +63,7 @@ class NotifListener : NotificationListenerService() {
         // This callback and the method channel both run on the main thread, so the file needs no lock.
         queueFile(this).appendText("$line\n")
         remember(sbn.postTime)
+        MainActivity.onQueued?.invoke() // an open app imports it now instead of at its next sync
     }
 
     private fun prefs() = getSharedPreferences("notif", MODE_PRIVATE)
