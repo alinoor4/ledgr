@@ -281,17 +281,68 @@ Future<int> _retire(AppDatabase db, Provider p, Sms m, Parsed? r) async {
 // MyMoney's TRANSFER (plan M6, Dec 8): money the user moved from one wallet to another, as two rows in Transfers, the
 // debit on the wallet it left and the credit on the one it reached. A row read from a message stays itself (its source,
 // ref, name and words). A row LEDGR adds or the user typed in is a 'transfer' row named after the other wallet, and one
-// of those holds the link, `peer:<the other row's id>` as its ref, so the pair is edited and deleted as one.
+// of those holds the link, `peer:<the other row's id>` as its ref, so the pair is edited and deleted as one. Two
+// messages' rows filed as a transfer (_selfTransfer, or saveTransfer's _messageLeg) have no link: they are found again
+// by the rule that filed them. Either way a transfer shows as one transaction (the user's request, Dec 8).
 
-/// The other leg of [t]'s transfer, or null when [t] is in no linked pair.
-Future<Tx?> transferPeer(AppDatabase db, Tx t) {
-  final ref = t.sourceRef;
-  if (t.source == 'transfer' && ref != null && ref.startsWith('peer:')) {
-    return (db.select(db.transactions)..where((o) => o.id.equals(int.parse(ref.substring(5))))).getSingleOrNull();
+/// [rows] with each transfer once, as (one leg, the other leg), at its first leg's place; every other row as (row,
+/// null). The legs are a linked pair, else two unlinked rows in Transfers, a debit and a credit of one amount on two
+/// wallets within _samePayment, the closest in time first.
+List<(TxRow, TxRow?)> pairTransfers(List<TxRow> rows) {
+  final byId = {for (final r in rows) r.tx.id: r};
+  final other = <int, TxRow>{};
+  void pair(TxRow a, TxRow b) {
+    other[a.tx.id] = b;
+    other[b.tx.id] = a;
   }
-  return (db.select(
-    db.transactions,
-  )..where((o) => o.source.equals('transfer') & o.sourceRef.equals('peer:${t.id}'))).getSingleOrNull();
+
+  for (final r in rows) {
+    final ref = r.tx.sourceRef;
+    final peer = r.tx.source == 'transfer' && ref != null && ref.startsWith('peer:')
+        ? byId[int.parse(ref.substring(5))]
+        : null;
+    if (peer != null) pair(r, peer);
+  }
+  Duration gap(TxRow a, TxRow b) => a.tx.occurredAt.difference(b.tx.occurredAt).abs();
+  final loose = [
+    for (final r in rows)
+      if (r.category.name == 'Transfers' && r.tx.source != 'transfer' && !other.containsKey(r.tx.id)) r,
+  ];
+  final candidates = [
+    for (final a in loose)
+      for (final b in loose)
+        if (a.tx.direction == 'debit' &&
+            b.tx.direction == 'credit' &&
+            a.tx.walletId != b.tx.walletId &&
+            a.tx.amountMinor == b.tx.amountMinor &&
+            gap(a, b) <= _samePayment)
+          (a, b),
+  ]..sort((x, y) => gap(x.$1, x.$2).compareTo(gap(y.$1, y.$2)));
+  for (final (a, b) in candidates) {
+    if (!other.containsKey(a.tx.id) && !other.containsKey(b.tx.id)) pair(a, b);
+  }
+  final items = <(TxRow, TxRow?)>[];
+  final shown = <int>{};
+  for (final r in rows) {
+    if (!shown.add(r.tx.id)) continue; // the leg already shown with its pair
+    final o = other[r.tx.id];
+    if (o != null) shown.add(o.tx.id);
+    items.add((r, o));
+  }
+  return items;
+}
+
+/// The other leg of [t]'s transfer, paired as Records pairs it (pairTransfers), or null when [t] is in no transfer.
+Future<Tx?> transferPeer(AppDatabase db, Tx t) async {
+  final near = await db.getTx(
+    from: t.occurredAt.subtract(_samePayment),
+    to: t.occurredAt.add(_samePayment + const Duration(seconds: 1)), // times are stored to the second
+  );
+  for (final (a, b) in pairTransfers(near)) {
+    if (a.tx.id == t.id) return b?.tx;
+    if (b?.tx.id == t.id) return a.tx;
+  }
+  return null;
 }
 
 /// Saves a transfer of [minor] at [at] from wallet [fromId] to [toId]. [row] is the row the form was opened on: it and
@@ -351,7 +402,7 @@ Future<void> saveTransfer(
 });
 
 /// A message's row that is the [direction] side of a transfer of [minor] at [at] on [walletId]: that wallet, direction
-/// and amount within _samePayment, and in no linked pair. The oldest such row.
+/// and amount within _samePayment, and in no transfer yet. The oldest such row.
 Future<Tx?> _messageLeg(AppDatabase db, int walletId, String direction, int minor, DateTime at) async {
   final rows =
       await (db.select(db.transactions)
@@ -371,7 +422,8 @@ Future<Tx?> _messageLeg(AppDatabase db, int walletId, String direction, int mino
   return null;
 }
 
-/// Deletes [row]'s transfer: its 'transfer' rows go, and a message's row stays, filed again as its import filed it.
+/// Deletes [row]'s transfer: its 'transfer' rows go, and a message's row stays, filed again as its import filed it, but
+/// never in Transfers through a learned name: the user just said it is no transfer.
 Future<void> deleteTransfer(AppDatabase db, Tx row) => db.transaction(() async {
   final categories = await db.select(db.categories).get();
   final ids = {for (final c in categories) c.name: c.id};
@@ -382,7 +434,8 @@ Future<void> deleteTransfer(AppDatabase db, Tx row) => db.transaction(() async {
       await (db.delete(db.transactions)..where((o) => o.id.equals(t.id))).go();
     } else {
       final name = categoryName(t.direction, t.counterparty, merchants);
-      await db.update(db.transactions).replace(t.copyWith(categoryId: ids[name] ?? ids['Other']!));
+      final back = name != 'Transfers' ? name : (t.direction == 'debit' ? 'Other' : 'Income');
+      await db.update(db.transactions).replace(t.copyWith(categoryId: ids[back] ?? ids['Other']!));
     }
   }
 });

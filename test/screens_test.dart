@@ -9,9 +9,11 @@ import 'package:ledgr/screens/analysis.dart';
 import 'package:ledgr/screens/budgets.dart';
 import 'package:ledgr/screens/categories.dart';
 import 'package:ledgr/screens/edit.dart';
+import 'package:ledgr/screens/records.dart';
 import 'package:ledgr/sync.dart';
 import 'package:ledgr/theme/app_colors.dart';
 import 'package:ledgr/theme/app_theme.dart';
+import 'package:ledgr/widgets.dart';
 
 void main() {
   late AppDatabase d;
@@ -211,6 +213,19 @@ void main() {
         ('NayaPay', 'credit', 'Transfers', 40000),
         ('Cash', 'debit', 'Transfers', 40000),
       ]);
+      await finish(tester);
+    });
+
+    testWidgets('Records shows a transfer as one transaction, from the wallet it left to the one it reached', (
+      tester,
+    ) async {
+      await show(tester, const RecordsScreen(), () async {
+        final bank = await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay'));
+        await saveTransfer(d, fromId: bank, toId: 1, minor: 50000, at: DateTime.now());
+      });
+      expect(find.byType(TransactionTile), findsOneWidget);
+      expect(find.text('NayaPay → Cash'), findsOneWidget);
+      expect(find.text('Rs 500.00'), findsOneWidget); // unsigned: money moved, not spent
       await finish(tester);
     });
 

@@ -423,6 +423,7 @@ void main() {
         unorderedEquals(['Other', 'Income', 'Other', 'Income', 'Other', 'Income']),
       );
       expect(await d.select(d.merchantCategories).get(), isEmpty);
+      expect(pairTransfers(await d.watchTx().first).map((i) => i.$2), everyElement(isNull)); // six rows shown
     });
 
     test('a transfer typed in is two linked rows in Transfers, edited and deleted as one', () async {
@@ -468,8 +469,42 @@ void main() {
       final out = (await d.select(d.transactions).get()).firstWhere((t) => t.direction == 'debit');
       final into = (await d.select(d.transactions).get()).firstWhere((t) => t.direction == 'credit');
       await saveTransfer(d, fromId: out.walletId, toId: into.walletId, minor: out.amountMinor, at: seen, row: out);
-      expect((await d.watchTx().first).map((r) => r.category.name), ['Transfers', 'Transfers']); // and no third row
-      expect(await transferPeer(d, out), isNull); // two messages' rows are filed together, never linked
+      final rows = await d.watchTx().first;
+      expect(rows.map((r) => (r.category.name, r.tx.sourceRef)), [
+        ('Transfers', into.sourceRef), // no third row, and neither message row is linked by its ref
+        ('Transfers', out.sourceRef),
+      ]);
+      expect((await transferPeer(d, out))?.id, into.id); // the rule that filed them pairs them again
+      expect(pairTransfers(rows).single.$2, isNotNull); // so Records shows one transfer
+    });
+
+    test('Records shows each transfer once: linked, or two messages\' rows the rule pairs', () async {
+      await importMessages(d, [
+        meezanOut(1, '2,500.50', 'HAMZA TARIQ ALI SHAH', 481207), // these two pair by the name
+        _push(naya, 2, received, paid.add(const Duration(seconds: 16))),
+        _push(naya, 3, 'Send it off\nRs. 50 sent to Bilal Ahmed. Your wallet is lighter.', paid), // no transfer
+      ]);
+      final bank = (await d.select(d.wallets).get()).firstWhere((w) => w.name == 'NayaPay').id;
+      await saveTransfer(d, fromId: 1, toId: bank, minor: 5000, at: paid); // typed in: the payment's amount and time
+      final items = pairTransfers(await d.watchTx().first);
+      expect(
+        items.map((i) => (i.$1.wallet.name, i.$1.category.name, i.$2?.wallet.name)),
+        unorderedEquals([
+          ('NayaPay', 'Transfers', 'Meezan'),
+          ('NayaPay', 'Transfers', 'Cash'),
+          ('NayaPay', 'Other', null),
+        ]),
+      );
+    });
+
+    test('deleting a transfer the name paired leaves both payments out of Transfers', () async {
+      await importMessages(d, [
+        meezanOut(1, '2,500.50', 'HAMZA TARIQ ALI SHAH', 481207),
+        _push(naya, 2, received, paid.add(const Duration(seconds: 16))),
+      ]);
+      await deleteTransfer(d, (await d.select(d.transactions).get()).first);
+      expect((await d.watchTx().first).map((r) => r.category.name), ['Income', 'Other']); // not Transfers by the name
+      expect(await d.select(d.transactions).get(), hasLength(2));
     });
 
     test('a text for a transfer the user typed in first adds nothing', () async {

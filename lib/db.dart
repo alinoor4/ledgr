@@ -149,7 +149,14 @@ class AppDatabase extends _$AppDatabase {
   // because readsFrom names the tables, so keep it in step with the SQL.
 
   /// Newest first, with each row's category and wallet; [walletId] and the range [from, to) are optional.
-  Stream<List<TxRow>> watchTx({int? walletId, DateTime? from, DateTime? to}) {
+  Stream<List<TxRow>> watchTx({int? walletId, DateTime? from, DateTime? to}) =>
+      _txQuery(walletId, from, to).watch().map(_txRows);
+
+  /// What watchTx shows, read once: usable inside a transaction, where a stream would wait for it to end.
+  Future<List<TxRow>> getTx({int? walletId, DateTime? from, DateTime? to}) =>
+      _txQuery(walletId, from, to).get().then(_txRows);
+
+  JoinedSelectStatement _txQuery(int? walletId, DateTime? from, DateTime? to) {
     final q = select(transactions).join([
       innerJoin(categories, categories.id.equalsExp(transactions.categoryId)),
       innerJoin(wallets, wallets.id.equalsExp(transactions.walletId)),
@@ -157,10 +164,12 @@ class AppDatabase extends _$AppDatabase {
     if (walletId != null) q.where(transactions.walletId.equals(walletId));
     if (from != null) q.where(transactions.occurredAt.isBiggerOrEqualValue(from));
     if (to != null) q.where(transactions.occurredAt.isSmallerThanValue(to));
-    return q.watch().map(
-      (rows) => [for (final r in rows) TxRow(r.readTable(transactions), r.readTable(categories), r.readTable(wallets))],
-    );
+    return q;
   }
+
+  List<TxRow> _txRows(List<TypedResult> rows) => [
+    for (final r in rows) TxRow(r.readTable(transactions), r.readTable(categories), r.readTable(wallets)),
+  ];
 
   /// Expense and income in [from, to), leaving out categories flagged excludeFromTotals (Transfers).
   Stream<({int expense, int income})> watchTotals(DateTime from, DateTime to) =>

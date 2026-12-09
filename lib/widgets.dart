@@ -216,16 +216,31 @@ class CategoryDisc extends StatelessWidget {
 RoundedRectangleBorder cardShape() =>
     RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: AppColors.border));
 
-/// One transaction as a flat card: category disc, title, "category · wallet · when", signed amount.
+/// One transaction as a flat card: category disc, title, "category · wallet · when", signed amount. With [other], a
+/// transfer's two legs as one card: "From → To", "Transfers · when" and the amount moved, unsigned.
 class TransactionTile extends StatelessWidget {
-  const TransactionTile(this.row, {super.key});
+  const TransactionTile(this.row, {super.key, this.other});
   final TxRow row;
+  final TxRow? other;
 
   @override
   Widget build(BuildContext context) {
     final t = row.tx;
     final debit = t.direction == 'debit';
-    final title = t.counterparty ?? ((t.note ?? '').isNotEmpty ? t.note! : row.category.name);
+    final o = other;
+    final (title, where, amount, colour) = o == null
+        ? (
+            t.counterparty ?? ((t.note ?? '').isNotEmpty ? t.note! : row.category.name),
+            '${row.category.name} · ${row.wallet.name}',
+            '${debit ? '-' : '+'}${formatMinor(t.amountMinor)}',
+            debit ? AppColors.expense : AppColors.income,
+          )
+        : (
+            debit ? '${row.wallet.name} → ${o.wallet.name}' : '${o.wallet.name} → ${row.wallet.name}',
+            row.category.name,
+            formatMinor(t.amountMinor),
+            AppColors.text,
+          );
     return Card(
       margin: const EdgeInsets.only(top: 8),
       elevation: 0,
@@ -234,16 +249,21 @@ class TransactionTile extends StatelessWidget {
       child: ListTile(
         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => EditScreen(row: row))),
         leading: CategoryDisc(row.category),
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          title,
+          semanticsLabel: title.replaceAll(' → ', ' to '),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         subtitle: Text(
-          '${row.category.name} · ${row.wallet.name} · ${whenLabel(t.occurredAt)}',
+          '$where · ${whenLabel(t.occurredAt)}',
           style: mutedStyle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         trailing: Text(
-          '${debit ? '-' : '+'}${formatMinor(t.amountMinor)}',
-          style: TextStyle(color: debit ? AppColors.expense : AppColors.income, fontWeight: FontWeight.w600),
+          amount,
+          style: TextStyle(color: colour, fontWeight: FontWeight.w600),
         ),
       ),
     );

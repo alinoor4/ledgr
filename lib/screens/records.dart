@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../db.dart';
+import '../sync.dart';
 import '../theme/app_colors.dart';
 import '../widgets.dart';
 import 'edit.dart';
@@ -96,17 +97,17 @@ class TransactionsScreen extends StatelessWidget {
   );
 }
 
-/// The tiles for [rows] (newest first), with a date heading above each new day.
+/// The tiles for [rows] (newest first), a transfer's two legs as one, with a date heading above each new day.
 List<Widget> _dayRows(List<TxRow> rows) {
   final items = <Widget>[];
   DateTime? day;
-  for (final r in rows) {
+  for (final (r, other) in pairTransfers(rows)) {
     final at = r.tx.occurredAt;
     if (day == null || !sameDay(day, at)) {
       day = at;
       items.add(_DayHeader(at));
     }
-    items.add(TransactionTile(r));
+    items.add(TransactionTile(r, other: other));
   }
   return items;
 }
