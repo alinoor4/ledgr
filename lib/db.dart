@@ -203,20 +203,6 @@ class AppDatabase extends _$AppDatabase {
         (rows) => [for (final r in rows) (wallet: wallets.map(r.data), balance: r.readNullable<int>('balance'))],
       );
 
-  /// Spending per category in [from, to), biggest first, without Transfers.
-  Stream<List<({Category category, int total})>> watchSpend(DateTime from, DateTime to) =>
-      customSelect(
-        '''SELECT c.*, SUM(t.amount_minor) AS total
-           FROM transactions t JOIN categories c ON c.id = t.category_id
-           WHERE t.direction = 'debit' AND c.exclude_from_totals = 0
-             AND t.occurred_at >= ? AND t.occurred_at < ?
-           GROUP BY c.id ORDER BY total DESC''',
-        variables: [Variable.withDateTime(from), Variable.withDateTime(to)],
-        readsFrom: {transactions, categories},
-      ).watch().map(
-        (rows) => [for (final r in rows) (category: categories.map(r.data), total: r.read<int>('total'))],
-      );
-
   /// The categories a limit makes sense for (not Transfers, not Income), each with its monthly limit (null
   /// if it has none) and what went out of it in [from, to).
   Stream<List<({Category category, int? limit, int spent})>> watchBudgetRows(DateTime from, DateTime to) =>

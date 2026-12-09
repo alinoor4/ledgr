@@ -24,36 +24,10 @@ class _RecordsScreenState extends State<RecordsScreen> {
     final (from, to) = monthRange(_month);
     return Column(
       children: [
-        Container(
-          width: double.infinity,
-          color: AppColors.appBar, // pinned with the month bar: only the list below scrolls
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            children: [
-              MonthBar(_month, (m) => setState(() => _month = m)),
-              Live(
-                key: ValueKey(_month), // Live opens its stream once, so a new month needs a new Live
-                () => db.watchTotals(from, to),
-                (context, t) => Row(
-                  children: [
-                    Expanded(child: Figure('EXPENSE', t.expense, AppColors.expense)),
-                    Expanded(child: Figure('INCOME', t.income, AppColors.income)),
-                    Expanded(
-                      child: Figure(
-                        'TOTAL',
-                        t.income - t.expense,
-                        t.income < t.expense ? AppColors.expense : AppColors.income,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+        MonthHeader(_month, (m) => setState(() => _month = m)),
         Expanded(
           child: Live(
-            key: ValueKey(_month),
+            key: ValueKey(_month), // Live opens its stream once, so a new month needs a new Live
             () => db.watchTx(from: from, to: to),
             (context, rows) => rows.isEmpty
                 ? pullable(

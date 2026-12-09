@@ -140,6 +140,46 @@ class MonthBar extends StatelessWidget {
   );
 }
 
+/// The month bar with the month's EXPENSE · INCOME · TOTAL under it, in the app bar's colour: MyMoney's head of Records
+/// and Analysis. It stays put; only the page under it scrolls.
+class MonthHeader extends StatelessWidget {
+  const MonthHeader(this.month, this.onChanged, {super.key});
+  final DateTime month; // any day in it
+  final ValueChanged<DateTime> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final (from, to) = monthRange(month);
+    return Container(
+      width: double.infinity,
+      color: AppColors.appBar,
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        children: [
+          MonthBar(month, onChanged),
+          Live(
+            key: ValueKey(month), // Live opens its stream once, so a new month needs a new Live
+            () => db.watchTotals(from, to),
+            (context, t) => Row(
+              children: [
+                Expanded(child: Figure('EXPENSE', t.expense, AppColors.expense)),
+                Expanded(child: Figure('INCOME', t.income, AppColors.income)),
+                Expanded(
+                  child: Figure(
+                    'TOTAL',
+                    t.income - t.expense,
+                    t.income < t.expense ? AppColors.expense : AppColors.income,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// A small label over an amount: one column of a summary strip.
 class Figure extends StatelessWidget {
   const Figure(this.label, this.minor, this.color, {super.key});
@@ -270,6 +310,23 @@ class TransactionTile extends StatelessWidget {
   }
 }
 
+/// A wallet's tile: its colour, rounded, with a wallet icon.
+class WalletIcon extends StatelessWidget {
+  const WalletIcon(this.wallet, {super.key});
+  final Wallet wallet;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 44,
+    height: 44,
+    decoration: BoxDecoration(
+      color: walletColors[wallet.provider] ?? walletColorFallback,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: const Icon(Icons.account_balance_wallet, color: Colors.white),
+  );
+}
+
 /// A wallet with its balance and how old that is; tapping opens that wallet's transactions.
 class WalletCard extends StatelessWidget {
   const WalletCard(this.wallet, this.balance, {super.key});
@@ -287,15 +344,7 @@ class WalletCard extends StatelessWidget {
         context,
         MaterialPageRoute(builder: (_) => TransactionsScreen(title: wallet.name, walletId: wallet.id)),
       ),
-      leading: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: walletColors[wallet.provider] ?? walletColorFallback,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: const Icon(Icons.account_balance_wallet, color: Colors.white),
-      ),
+      leading: WalletIcon(wallet),
       title: Text(wallet.name),
       subtitle: balance == null
           ? const Text('No balance in its messages yet', style: mutedStyle)

@@ -19,12 +19,12 @@ void main() {
   late AppDatabase d;
   late Map<String, int> cat; // category name → id
 
-  Future<void> spend(String category, int minor, {DateTime? at}) => d
+  Future<void> spend(String category, int minor, {DateTime? at, bool credit = false}) => d
       .into(d.transactions)
       .insert(
         TransactionsCompanion.insert(
           walletId: 1,
-          direction: 'debit',
+          direction: credit ? 'credit' : 'debit',
           amountMinor: minor,
           categoryId: cat[category]!,
           occurredAt: at ?? DateTime.now(),
@@ -152,19 +152,76 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('analysis shows the month by category and the six months up to it', (tester) async {
-    await show(tester, const AnalysisScreen(), () async {
-      await spend('Food', 100000);
-      await spend('Bills', 50000, at: DateTime(DateTime.now().year, DateTime.now().month - 1, 15));
+  group('analysis', () {
+    final now = DateTime.now();
+
+    /// Opens the chart menu and picks [label].
+    Future<void> pick(WidgetTester tester, String label) async {
+      await tester.tap(find.byTooltip('Choose a chart'));
+      await settle(tester);
+      await tester.tap(find.text(label).last);
+      await settle(tester);
+    }
+
+    testWidgets('the overviews show this month by category, without Transfers', (tester) async {
+      await show(tester, const AnalysisScreen(), () async {
+        await spend('Food', 75000);
+        await spend('Bills', 25000);
+        await spend('Transfers', 90000);
+        await spend('Shopping', 50000, at: DateTime(now.year, now.month - 1, 15)); // last month
+        await spend('Income', 200000, credit: true);
+      });
+      expect(find.text('EXPENSE OVERVIEW'), findsOneWidget);
+      expect(find.text('Food'), findsNWidgets(2)); // in the donut's legend and in its row
+      expect(find.text('75.00%'), findsOneWidget);
+      expect(find.text('25.00%'), findsOneWidget);
+      expect(find.text('Transfers'), findsNothing);
+      expect(find.text('Shopping'), findsNothing);
+
+      await pick(tester, 'Income overview');
+      expect(find.text('+Rs 2,000.00'), findsOneWidget);
+      expect(find.text('100.00%'), findsOneWidget);
+      await finish(tester);
     });
 
-    expect(find.text('Food'), findsOneWidget); // this month's spending, as a bar
-    expect(find.text('Bills'), findsNothing); // last month's is in the six months, not in this one
-    final now = DateTime.now();
-    for (var i = 0; i < 6; i++) {
-      expect(find.text(DateFormat.MMM().format(DateTime(now.year, now.month - i))), findsOneWidget);
-    }
-    await finish(tester);
+    testWidgets('the flow adds up each day on the calendar', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await show(tester, const AnalysisScreen(), () async {
+        await spend('Food', 75000, at: DateTime(now.year, now.month, 1, 10));
+        await spend('Bills', 1200000, at: DateTime(now.year, now.month, 1, 12));
+      });
+      await pick(tester, 'Expense flow');
+      expect(find.text('-12.8K'), findsOneWidget); // Rs 12,750 on the 1st
+      for (final day in [1, 7, 14, 21, 28]) {
+        expect(find.text('${DateFormat.MMM().format(now)} $day'), findsOneWidget, reason: 'axis label for day $day');
+      }
+      expect(find.bySemanticsLabel(RegExp(r', spent Rs 12,750\.00$')), findsOneWidget);
+      semantics.dispose();
+      await finish(tester);
+    });
+
+    testWidgets('account analysis gives every wallet what went out and what came in', (tester) async {
+      await show(tester, const AnalysisScreen(), () async {
+        await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay'));
+        await spend('Food', 75000);
+        await spend('Income', 200000, credit: true);
+      });
+      await pick(tester, 'Account analysis');
+      expect(find.text('-Rs 750.00'), findsOneWidget); // Cash
+      expect(find.text('+Rs 2,000.00'), findsOneWidget);
+      expect(find.text('-Rs 0.00'), findsOneWidget); // NayaPay
+      expect(find.text('+Rs 0.00'), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets('Last 6 months shows the six months up to the one shown', (tester) async {
+      await show(tester, const AnalysisScreen(), () async => spend('Food', 100000));
+      await pick(tester, 'Last 6 months');
+      for (var i = 0; i < 6; i++) {
+        expect(find.text(DateFormat.MMM().format(DateTime(now.year, now.month - i))), findsOneWidget);
+      }
+      await finish(tester);
+    });
   });
 
   group('the add form', () {

@@ -40,15 +40,13 @@ void main() {
     expect((await d.select(d.wallets).get()).single.name, 'Cash');
   });
 
-  test('balance counts transfers, totals and spending do not', () async {
+  test('balance counts transfers, totals do not', () async {
     await add('credit', 200000, 'Income');
     await add('debit', 50050, 'Food');
     await add('debit', 30000, 'Transfers');
 
     expect((await d.watchBalances().first).single.balance, 200000 - 50050 - 30000);
     expect(await d.watchTotals(_from, _to).first, (expense: 50050, income: 200000));
-    final spend = await d.watchSpend(_from, _to).first;
-    expect([for (final s in spend) (s.category.name, s.total)], [('Food', 50050)]);
     expect(await d.watchTotals(DateTime(2027), DateTime(2027, 2)).first, (expense: 0, income: 0));
   });
 
