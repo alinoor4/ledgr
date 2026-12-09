@@ -75,6 +75,15 @@ class $WalletsTable extends Wallets with TableInfo<$WalletsTable, Wallet> {
         type: DriftSqlType.dateTime,
         requiredDuringInsert: false,
       );
+  static const VerificationMeta _iconMeta = const VerificationMeta('icon');
+  @override
+  late final GeneratedColumn<String> icon = GeneratedColumn<String>(
+    'icon',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -83,6 +92,7 @@ class $WalletsTable extends Wallets with TableInfo<$WalletsTable, Wallet> {
     openingBalanceMinor,
     lastBalanceMinor,
     lastBalanceAt,
+    icon,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -140,6 +150,12 @@ class $WalletsTable extends Wallets with TableInfo<$WalletsTable, Wallet> {
         ),
       );
     }
+    if (data.containsKey('icon')) {
+      context.handle(
+        _iconMeta,
+        icon.isAcceptableOrUnknown(data['icon']!, _iconMeta),
+      );
+    }
     return context;
   }
 
@@ -173,6 +189,10 @@ class $WalletsTable extends Wallets with TableInfo<$WalletsTable, Wallet> {
         DriftSqlType.dateTime,
         data['${effectivePrefix}last_balance_at'],
       ),
+      icon: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}icon'],
+      ),
     );
   }
 
@@ -189,6 +209,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
   final int openingBalanceMinor;
   final int? lastBalanceMinor;
   final DateTime? lastBalanceAt;
+  final String? icon;
   const Wallet({
     required this.id,
     required this.name,
@@ -196,6 +217,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     required this.openingBalanceMinor,
     this.lastBalanceMinor,
     this.lastBalanceAt,
+    this.icon,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -211,6 +233,9 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     }
     if (!nullToAbsent || lastBalanceAt != null) {
       map['last_balance_at'] = Variable<DateTime>(lastBalanceAt);
+    }
+    if (!nullToAbsent || icon != null) {
+      map['icon'] = Variable<String>(icon);
     }
     return map;
   }
@@ -229,6 +254,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
       lastBalanceAt: lastBalanceAt == null && nullToAbsent
           ? const Value.absent()
           : Value(lastBalanceAt),
+      icon: icon == null && nullToAbsent ? const Value.absent() : Value(icon),
     );
   }
 
@@ -246,6 +272,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
       ),
       lastBalanceMinor: serializer.fromJson<int?>(json['lastBalanceMinor']),
       lastBalanceAt: serializer.fromJson<DateTime?>(json['lastBalanceAt']),
+      icon: serializer.fromJson<String?>(json['icon']),
     );
   }
   @override
@@ -258,6 +285,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
       'openingBalanceMinor': serializer.toJson<int>(openingBalanceMinor),
       'lastBalanceMinor': serializer.toJson<int?>(lastBalanceMinor),
       'lastBalanceAt': serializer.toJson<DateTime?>(lastBalanceAt),
+      'icon': serializer.toJson<String?>(icon),
     };
   }
 
@@ -268,6 +296,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     int? openingBalanceMinor,
     Value<int?> lastBalanceMinor = const Value.absent(),
     Value<DateTime?> lastBalanceAt = const Value.absent(),
+    Value<String?> icon = const Value.absent(),
   }) => Wallet(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -279,6 +308,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     lastBalanceAt: lastBalanceAt.present
         ? lastBalanceAt.value
         : this.lastBalanceAt,
+    icon: icon.present ? icon.value : this.icon,
   );
   Wallet copyWithCompanion(WalletsCompanion data) {
     return Wallet(
@@ -294,6 +324,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
       lastBalanceAt: data.lastBalanceAt.present
           ? data.lastBalanceAt.value
           : this.lastBalanceAt,
+      icon: data.icon.present ? data.icon.value : this.icon,
     );
   }
 
@@ -305,7 +336,8 @@ class Wallet extends DataClass implements Insertable<Wallet> {
           ..write('provider: $provider, ')
           ..write('openingBalanceMinor: $openingBalanceMinor, ')
           ..write('lastBalanceMinor: $lastBalanceMinor, ')
-          ..write('lastBalanceAt: $lastBalanceAt')
+          ..write('lastBalanceAt: $lastBalanceAt, ')
+          ..write('icon: $icon')
           ..write(')'))
         .toString();
   }
@@ -318,6 +350,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     openingBalanceMinor,
     lastBalanceMinor,
     lastBalanceAt,
+    icon,
   );
   @override
   bool operator ==(Object other) =>
@@ -328,7 +361,8 @@ class Wallet extends DataClass implements Insertable<Wallet> {
           other.provider == this.provider &&
           other.openingBalanceMinor == this.openingBalanceMinor &&
           other.lastBalanceMinor == this.lastBalanceMinor &&
-          other.lastBalanceAt == this.lastBalanceAt);
+          other.lastBalanceAt == this.lastBalanceAt &&
+          other.icon == this.icon);
 }
 
 class WalletsCompanion extends UpdateCompanion<Wallet> {
@@ -338,6 +372,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
   final Value<int> openingBalanceMinor;
   final Value<int?> lastBalanceMinor;
   final Value<DateTime?> lastBalanceAt;
+  final Value<String?> icon;
   const WalletsCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
@@ -345,6 +380,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     this.openingBalanceMinor = const Value.absent(),
     this.lastBalanceMinor = const Value.absent(),
     this.lastBalanceAt = const Value.absent(),
+    this.icon = const Value.absent(),
   });
   WalletsCompanion.insert({
     this.id = const Value.absent(),
@@ -353,6 +389,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     this.openingBalanceMinor = const Value.absent(),
     this.lastBalanceMinor = const Value.absent(),
     this.lastBalanceAt = const Value.absent(),
+    this.icon = const Value.absent(),
   }) : name = Value(name);
   static Insertable<Wallet> custom({
     Expression<int>? id,
@@ -361,6 +398,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     Expression<int>? openingBalanceMinor,
     Expression<int>? lastBalanceMinor,
     Expression<DateTime>? lastBalanceAt,
+    Expression<String>? icon,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -370,6 +408,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
         'opening_balance_minor': openingBalanceMinor,
       if (lastBalanceMinor != null) 'last_balance_minor': lastBalanceMinor,
       if (lastBalanceAt != null) 'last_balance_at': lastBalanceAt,
+      if (icon != null) 'icon': icon,
     });
   }
 
@@ -380,6 +419,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     Value<int>? openingBalanceMinor,
     Value<int?>? lastBalanceMinor,
     Value<DateTime?>? lastBalanceAt,
+    Value<String?>? icon,
   }) {
     return WalletsCompanion(
       id: id ?? this.id,
@@ -388,6 +428,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
       openingBalanceMinor: openingBalanceMinor ?? this.openingBalanceMinor,
       lastBalanceMinor: lastBalanceMinor ?? this.lastBalanceMinor,
       lastBalanceAt: lastBalanceAt ?? this.lastBalanceAt,
+      icon: icon ?? this.icon,
     );
   }
 
@@ -412,6 +453,9 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     if (lastBalanceAt.present) {
       map['last_balance_at'] = Variable<DateTime>(lastBalanceAt.value);
     }
+    if (icon.present) {
+      map['icon'] = Variable<String>(icon.value);
+    }
     return map;
   }
 
@@ -423,7 +467,8 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
           ..write('provider: $provider, ')
           ..write('openingBalanceMinor: $openingBalanceMinor, ')
           ..write('lastBalanceMinor: $lastBalanceMinor, ')
-          ..write('lastBalanceAt: $lastBalanceAt')
+          ..write('lastBalanceAt: $lastBalanceAt, ')
+          ..write('icon: $icon')
           ..write(')'))
         .toString();
   }
@@ -2698,6 +2743,7 @@ typedef $$WalletsTableCreateCompanionBuilder = WalletsCompanion Function({
   Value<int> openingBalanceMinor,
   Value<int?> lastBalanceMinor,
   Value<DateTime?> lastBalanceAt,
+  Value<String?> icon,
 });
 typedef $$WalletsTableUpdateCompanionBuilder = WalletsCompanion Function({
   Value<int> id,
@@ -2706,6 +2752,7 @@ typedef $$WalletsTableUpdateCompanionBuilder = WalletsCompanion Function({
   Value<int> openingBalanceMinor,
   Value<int?> lastBalanceMinor,
   Value<DateTime?> lastBalanceAt,
+  Value<String?> icon,
 });
 
 final class $$WalletsTableReferences
@@ -2786,6 +2833,11 @@ class $$WalletsTableFilterComposer
 
   ColumnFilters<DateTime> get lastBalanceAt => $composableBuilder(
     column: $table.lastBalanceAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get icon => $composableBuilder(
+    column: $table.icon,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2878,6 +2930,11 @@ class $$WalletsTableOrderingComposer
     column: $table.lastBalanceAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get icon => $composableBuilder(
+    column: $table.icon,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$WalletsTableAnnotationComposer
@@ -2912,6 +2969,9 @@ class $$WalletsTableAnnotationComposer
     column: $table.lastBalanceAt,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get icon =>
+      $composableBuilder(column: $table.icon, builder: (column) => column);
 
   Expression<T> transactionsRefs<T extends Object>(
     Expression<T> Function($$TransactionsTableAnnotationComposer a) f,
@@ -2998,6 +3058,7 @@ class $$WalletsTableTableManager
                 Value<int> openingBalanceMinor = const Value.absent(),
                 Value<int?> lastBalanceMinor = const Value.absent(),
                 Value<DateTime?> lastBalanceAt = const Value.absent(),
+                Value<String?> icon = const Value.absent(),
               }) => WalletsCompanion(
                 id: id,
                 name: name,
@@ -3005,6 +3066,7 @@ class $$WalletsTableTableManager
                 openingBalanceMinor: openingBalanceMinor,
                 lastBalanceMinor: lastBalanceMinor,
                 lastBalanceAt: lastBalanceAt,
+                icon: icon,
               ),
           createCompanionCallback:
               ({
@@ -3014,6 +3076,7 @@ class $$WalletsTableTableManager
                 Value<int> openingBalanceMinor = const Value.absent(),
                 Value<int?> lastBalanceMinor = const Value.absent(),
                 Value<DateTime?> lastBalanceAt = const Value.absent(),
+                Value<String?> icon = const Value.absent(),
               }) => WalletsCompanion.insert(
                 id: id,
                 name: name,
@@ -3021,6 +3084,7 @@ class $$WalletsTableTableManager
                 openingBalanceMinor: openingBalanceMinor,
                 lastBalanceMinor: lastBalanceMinor,
                 lastBalanceAt: lastBalanceAt,
+                icon: icon,
               ),
           withReferenceMapper: (p0) => p0
               .map(

@@ -442,6 +442,20 @@ Future<void> deleteTransfer(AppDatabase db, Tx row) => db.transaction(() async {
   }
 });
 
+/// Deletes [w] and every transaction in it. A transfer to or from it goes whole (deleteTransfer), so the wallet on the
+/// other side gets its money back, and a sender tracked into it is forgotten, so its next text about a transfer asks
+/// again (an ignored sender is never asked, and nothing in the app could undo that). Only a wallet that
+/// canDeleteWallet allows: one a message provider fills would be made again by its next message.
+Future<void> deleteWallet(AppDatabase db, Wallet w) => db.transaction(() async {
+  if (!canDeleteWallet(w)) throw StateError('"${w.name}" is filled from messages, so it stays');
+  for (final r in await db.getTx(walletId: w.id)) {
+    if (r.category.name == 'Transfers' && await transferPeer(db, r.tx) != null) await deleteTransfer(db, r.tx);
+  }
+  await (db.delete(db.transactions)..where((t) => t.walletId.equals(w.id))).go();
+  await (db.delete(db.senders)..where((s) => s.walletId.equals(w.id))).go();
+  await (db.delete(db.wallets)..where((x) => x.id.equals(w.id))).go();
+});
+
 /// Puts every review item through the templates again: the ones that now parse become
 /// transactions and the rest come back as review items.
 Future<Imported> retryReview(AppDatabase db) => db.transaction(() async {

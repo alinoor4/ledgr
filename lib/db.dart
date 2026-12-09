@@ -18,6 +18,7 @@ class Wallets extends Table {
   IntColumn get openingBalanceMinor => integer().withDefault(const Constant(0))();
   IntColumn get lastBalanceMinor => integer().nullable()();
   DateTimeColumn get lastBalanceAt => dateTime().nullable()();
+  TextColumn get icon => text().nullable()(); // a key of walletStyles (schema v2); null: the plain wallet in its provider's colour
 }
 
 class Categories extends Table {
@@ -120,15 +121,27 @@ const _seedCategories = [
 /// rest by name, so these are never renamed or deleted; the user's own categories are free to be.
 bool isSeededCategory(Category c) => _seedCategories.any((s) => s.$1 == c.name);
 
+/// `wallets.provider` of a wallet the user adds themselves. No parser provider has this key.
+const manualProvider = 'manual';
+
+/// Whether [w] is a book LEDGR keeps itself (Cash, and the wallets the user adds): no message describes it, so its
+/// balance is its initial amount plus its own credits minus its debits. Any other wallet shows what a message quoted.
+bool addsUpOwnEntries(Wallet w) => w.provider == 'cash' || w.provider == manualProvider;
+
+/// Whether [w] may be deleted: not Cash, and not a wallet a message provider fills (its next message would make it
+/// again, and the history that was read could not be read a second time).
+bool canDeleteWallet(Wallet w) => w.provider == null || w.provider == manualProvider;
+
 @DriftDatabase(
   tables: [Wallets, Categories, Transactions, ReviewItems, MerchantCategories, Budgets, Settings, Senders],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? LazyDatabase(_open));
 
-  // Stays 1 until the first release build (plan Section 3): change the schema and reinstall.
+  // The ledger on the phone is real, so every change from here on is a migration, never a reinstall (plan M6).
+  // 2: wallets.icon.
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -141,6 +154,9 @@ class AppDatabase extends _$AppDatabase {
         ]);
         b.insert(wallets, WalletsCompanion.insert(name: 'Cash', provider: const Value('cash')));
       });
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) await m.addColumn(wallets, wallets.icon);
     },
     beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
   );
@@ -186,14 +202,15 @@ class AppDatabase extends _$AppDatabase {
       });
 
   /// What the wallet's latest message quoted as its balance (see lastBalanceAt for how old that is).
-  /// Cash, which no message describes, is its opening balance plus credits minus debits; transfers
-  /// count there, they do move money. Any other wallet has none until a message quotes one: its
-  /// imported history is only part of the account, so adding that up would show a wrong figure.
+  /// Cash and the wallets the user adds (addsUpOwnEntries), which no message describes, are their opening
+  /// balance plus credits minus debits; transfers count there, they do move money. Any other wallet has none
+  /// until a message quotes one: its imported history is only part of the account, so adding that up would
+  /// show a wrong figure.
   Stream<List<({Wallet wallet, int? balance})>> watchBalances() =>
       customSelect(
         '''SELECT w.*, CASE
              WHEN w.last_balance_minor IS NOT NULL THEN w.last_balance_minor
-             WHEN w.provider = 'cash' THEN w.opening_balance_minor + COALESCE((
+             WHEN w.provider IN ('cash', '$manualProvider') THEN w.opening_balance_minor + COALESCE((
                SELECT SUM(CASE t.direction WHEN 'credit' THEN t.amount_minor ELSE -t.amount_minor END)
                FROM transactions t WHERE t.wallet_id = w.id), 0)
            END AS balance
@@ -202,6 +219,41 @@ class AppDatabase extends _$AppDatabase {
       ).watch().map(
         (rows) => [for (final r in rows) (wallet: wallets.map(r.data), balance: r.readNullable<int>('balance'))],
       );
+
+  /// Whether another wallet already has [name], ignoring case: a transfer names the other wallet, so two with one
+  /// name would read as one.
+  Future<bool> walletNameTaken(String name, {int? exceptId}) async =>
+      (await select(wallets).get()).any((w) => w.id != exceptId && w.name.toLowerCase() == name.toLowerCase());
+
+  /// A wallet the user keeps by hand. [openingMinor] is what was in it before the first entry: it is part of the
+  /// balance and of no month's expense or income.
+  Future<void> addWallet(String name, String icon, int openingMinor) => into(wallets).insert(
+    WalletsCompanion.insert(
+      name: name,
+      provider: const Value(manualProvider),
+      icon: Value(icon),
+      openingBalanceMinor: Value(openingMinor),
+    ),
+  );
+
+  /// Renames a wallet and changes its icon (null: none, the plain wallet in its provider's colour), and its initial
+  /// amount when [openingMinor] is given. The rows LEDGR added for a transfer are named after the other wallet, so
+  /// they follow the new name.
+  Future<void> editWallet(int id, {required String name, required String? icon, int? openingMinor}) =>
+      transaction(() async {
+        final old = await (select(wallets)..where((w) => w.id.equals(id))).getSingle();
+        await (update(wallets)..where((w) => w.id.equals(id))).write(
+          WalletsCompanion(
+            name: Value(name),
+            icon: Value(icon),
+            openingBalanceMinor: openingMinor == null ? const Value.absent() : Value(openingMinor),
+          ),
+        );
+        if (old.name != name) {
+          await (update(transactions)..where((t) => t.source.equals('transfer') & t.counterparty.equals(old.name)))
+              .write(TransactionsCompanion(counterparty: Value(name)));
+        }
+      });
 
   /// The categories a limit makes sense for (not Transfers, not Income), each with its monthly limit (null
   /// if it has none) and what went out of it in [from, to).

@@ -7,11 +7,12 @@ int? parseMinor(String s) {
   return int.parse(m[1]!.replaceAll(',', '')) * 100 + int.parse((m[2] ?? '').padRight(2, '0'));
 }
 
-/// Why [v] isn't an amount a person can type, or null when it is: up to 9 digits and 2 decimals, above zero.
-String? checkAmount(String? v) {
+/// Why [v] isn't an amount a person can type, or null when it is: up to 9 digits and 2 decimals, above zero
+/// (zero too with [allowZero], for a wallet's initial amount).
+String? checkAmount(String? v, {bool allowZero = false}) {
   final s = (v ?? '').trim();
   if (!RegExp(r'^\d{1,9}(\.\d{1,2})?$').hasMatch(s)) return 'Enter an amount like 250 or 250.50';
-  return parseMinor(s)! > 0 ? null : 'The amount must be more than zero';
+  return allowZero || parseMinor(s)! > 0 ? null : 'The amount must be more than zero';
 }
 
 /// What the add form's keypad sum comes to, in paisa: + − × ÷, with × and ÷ first, rounded to the paisa. null when

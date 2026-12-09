@@ -120,22 +120,34 @@ Widget _chart(String label, Widget chart) => Semantics(
   child: ExcludeSemantics(child: chart),
 );
 
-/// A donut of [rows] by category with its legend, then a row per category with its total, a bar and its share.
-class _Overview extends StatelessWidget {
+/// A donut of [rows] by category with its legend, then a row per category with its total, a bar and its share. Tapping
+/// a slice names it in the middle with its share (tap it again, or the empty middle, to clear).
+class _Overview extends StatefulWidget {
   const _Overview(this.rows, {required this.debit, required this.month});
   final List<TxRow> rows; // one direction's
   final bool debit;
   final String month;
 
   @override
+  State<_Overview> createState() => _OverviewState();
+}
+
+class _OverviewState extends State<_Overview> {
+  int? _touched; // a slice's place in the list below; the list can change under it, so it is checked when used
+
+  @override
   Widget build(BuildContext context) {
+    final debit = widget.debit;
     final byCategory = <Category, int>{};
-    for (final r in rows) {
+    for (final r in widget.rows) {
       byCategory.update(r.category, (s) => s + r.tx.amountMinor, ifAbsent: () => r.tx.amountMinor);
     }
     final sorted = byCategory.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-    final total = rows.fold(0, (s, r) => s + r.tx.amountMinor);
-    if (total == 0) return EmptyState(Icons.donut_large, debit ? 'No spending in $month.' : 'No income in $month.');
+    final total = widget.rows.fold(0, (s, r) => s + r.tx.amountMinor);
+    if (total == 0) {
+      return EmptyState(Icons.donut_large, debit ? 'No spending in ${widget.month}.' : 'No income in ${widget.month}.');
+    }
+    final picked = _touched != null && _touched! < sorted.length ? sorted[_touched!] : null;
     return Column(
       children: [
         _chart(
@@ -150,21 +162,42 @@ class _Overview extends StatelessWidget {
                     PieChart(
                       PieChartData(
                         sections: [
-                          for (final e in sorted)
+                          for (final (i, e) in sorted.indexed)
                             PieChartSectionData(
                               value: e.value.toDouble(),
                               color: _colour(e.key),
-                              radius: 32,
+                              radius: i == _touched ? 38 : 32,
                               showTitle: false,
                             ),
                         ],
                         centerSpaceRadius: 52,
                         sectionsSpace: 0,
                         startDegreeOffset: -90,
-                        pieTouchData: PieTouchData(enabled: false),
+                        pieTouchData: PieTouchData(
+                          touchCallback: (event, response) {
+                            if (event is! FlTapUpEvent) return;
+                            final i = response?.touchedSection?.touchedSectionIndex ?? -1; // -1: not on a slice
+                            setState(() => _touched = i < 0 || i == _touched ? null : i);
+                          },
+                        ),
                       ),
                     ),
-                    Text(debit ? 'Expenses' : 'Income'),
+                    if (picked == null)
+                      Text(debit ? 'Expenses' : 'Income')
+                    else
+                      SizedBox(
+                        width: 90,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(picked.key.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            Text(
+                              '${(100 * picked.value / total).toStringAsFixed(2)}%',
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -325,7 +358,20 @@ class _Flow extends StatelessWidget {
                   getDrawingHorizontalLine: (_) => const FlLine(color: AppColors.border, strokeWidth: 1),
                 ),
                 borderData: FlBorderData(show: false),
-                lineTouchData: const LineTouchData(enabled: false),
+                // A tap on the line names the day and its total, as MyMoney's tooltip does.
+                lineTouchData: LineTouchData(
+                  touchTooltipData: LineTouchTooltipData(
+                    getTooltipColor: (_) => AppColors.card,
+                    getTooltipItems: (spots) => [
+                      for (final s in spots)
+                        LineTooltipItem(
+                          '${DateFormat('MMM d').format(DateTime(month.year, month.month, s.x.toInt()))}\n'
+                          '${formatMinor(perDay[s.x.toInt()])}',
+                          TextStyle(color: colour, fontWeight: FontWeight.w600),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -420,12 +466,7 @@ class _Accounts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final out = {for (final w in wallets) w.id: 0};
-    final into = {for (final w in wallets) w.id: 0};
-    for (final r in rows) {
-      final sums = r.tx.direction == 'debit' ? out : into;
-      sums[r.tx.walletId] = (sums[r.tx.walletId] ?? 0) + r.tx.amountMinor;
-    }
+    final (:out, :into) = walletSums(wallets, rows);
     final top = [...out.values, ...into.values].fold(0, max) / 100 * 1.1;
     const small = TextStyle(fontSize: 11, color: AppColors.muted);
     Widget key(String name, Color c) => Row(
@@ -527,15 +568,6 @@ class _WalletRow extends StatelessWidget {
   final int out;
   final int into;
 
-  Widget _chip(String text, Color c) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    decoration: BoxDecoration(
-      border: Border.all(color: c),
-      borderRadius: BorderRadius.circular(4),
-    ),
-    child: Text(text, style: TextStyle(color: c, fontSize: 13)),
-  );
-
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(vertical: 10),
@@ -549,20 +581,7 @@ class _WalletRow extends StatelessWidget {
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(wallet.name),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text('This month:', style: mutedStyle),
-                  _chip('-${formatMinor(out)}', AppColors.expense),
-                  _chip('+${formatMinor(into)}', AppColors.income),
-                ],
-              ),
-            ],
+            children: [Text(wallet.name), const SizedBox(height: 4), SpentReceived(out, into)],
           ),
         ),
       ],

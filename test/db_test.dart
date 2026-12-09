@@ -1,9 +1,10 @@
 // The database layer on the laptop: in-memory drift, which also runs on the SQLCipher library the
 // build picks (pubspec `hooks`), so a schema or SQL mistake shows up here before it reaches a phone.
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledgr/db.dart';
+import 'package:ledgr/sync.dart' show saveTransfer;
 
 final _from = DateTime(2026, 12);
 final _to = DateTime(2027, 1);
@@ -118,6 +119,97 @@ void main() {
     expect(await balances(), {'Cash': 149950, 'Meezan': 777700});
     await quote(1, 5); // a quote wins over adding up, for any wallet
     expect((await balances())['Cash'], 5);
+  });
+
+  test('a wallet the user adds adds up its own entries; its initial amount is in the balance and in no month\'s totals', () async {
+    await d.addWallet('Savings', 'savings', 150000);
+    final savings = (await d.select(d.wallets).get()).singleWhere((w) => w.name == 'Savings');
+    expect((savings.provider, savings.icon, savings.openingBalanceMinor), ('manual', 'savings', 150000));
+    Future<void> into(String direction, int minor, String category) async => d
+        .into(d.transactions)
+        .insert(
+          TransactionsCompanion.insert(
+            walletId: savings.id,
+            direction: direction,
+            amountMinor: minor,
+            categoryId: await categoryId(category),
+            occurredAt: DateTime(2026, 12, 5, 12),
+            source: 'manual',
+          ),
+        );
+    await into('credit', 20000, 'Income');
+    await into('debit', 5000, 'Food');
+    await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'Friend')); // a sender's wallet: no provider
+
+    final balances = {for (final b in await d.watchBalances().first) b.wallet.name: b.balance};
+    expect(balances, {'Cash': 0, 'Savings': 165000, 'Friend': null});
+    expect(await d.watchTotals(_from, _to).first, (expense: 5000, income: 20000)); // the 1,500.00 is in neither
+  });
+
+  test('which wallets add up their entries and which may be deleted', () async {
+    await d.addWallet('Savings', 'savings', 0);
+    await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'Meezan', provider: const Value('meezan')));
+    await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'Friend'));
+    final rules = {for (final w in await d.select(d.wallets).get()) w.name: (addsUpOwnEntries(w), canDeleteWallet(w))};
+    expect(rules, {
+      'Cash': (true, false), // seeded, and the add form needs a wallet
+      'Savings': (true, true),
+      'Meezan': (false, false), // its next message would make it again
+      'Friend': (false, true),
+    });
+  });
+
+  test('renaming a wallet renames the transfer rows that name it; a name in use is refused', () async {
+    await d.addWallet('Savings', 'savings', 0);
+    final savings = (await d.select(d.wallets).get()).singleWhere((w) => w.name == 'Savings');
+    await saveTransfer(d, fromId: 1, toId: savings.id, minor: 50000, at: DateTime(2026, 12, 5));
+    await d.editWallet(savings.id, name: 'Emergency', icon: 'savings', openingMinor: 700);
+
+    final rows = await d.watchTx().first;
+    expect(rows.map((r) => (r.wallet.name, r.tx.counterparty)), [('Emergency', 'Cash'), ('Cash', 'Emergency')]);
+    expect((await d.select(d.wallets).get()).singleWhere((w) => w.id == savings.id).openingBalanceMinor, 700);
+    expect(await d.walletNameTaken('emergency'), isTrue); // ignoring case
+    expect(await d.walletNameTaken('Emergency', exceptId: savings.id), isFalse); // itself doesn't count
+
+    await (d.update(d.wallets)..where((w) => w.id.equals(1))).write(const WalletsCompanion(openingBalanceMinor: Value(1234)));
+    await d.editWallet(1, name: 'Cash', icon: null); // no icon picked and no amount given: both stay as they were
+    final cash = (await d.select(d.wallets).get()).first;
+    expect((cash.icon, cash.openingBalanceMinor), (null, 1234));
+  });
+
+  test('a version-1 ledger upgrades to version 2: its rows stay, and its wallets get an empty icon', () async {
+    // The v1 schema exactly as SQLite stored it, dumped from the last build before wallets had an icon.
+    const v1 = [
+      'CREATE TABLE "wallets" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "provider" TEXT NULL, "opening_balance_minor" INTEGER NOT NULL DEFAULT 0, "last_balance_minor" INTEGER NULL, "last_balance_at" INTEGER NULL)',
+      'CREATE TABLE "categories" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "icon" TEXT NOT NULL, "exclude_from_totals" INTEGER NOT NULL DEFAULT 0 CHECK ("exclude_from_totals" IN (0, 1)))',
+      'CREATE TABLE "transactions" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "wallet_id" INTEGER NOT NULL REFERENCES wallets (id), "direction" TEXT NOT NULL, "amount_minor" INTEGER NOT NULL, "counterparty" TEXT NULL, "category_id" INTEGER NOT NULL REFERENCES categories (id), "occurred_at" INTEGER NOT NULL, "source" TEXT NOT NULL, "source_ref" TEXT NULL, "raw_text" TEXT NULL, "note" TEXT NULL, UNIQUE ("source", "source_ref"))',
+      'CREATE TABLE "review_items" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "source" TEXT NOT NULL, "source_ref" TEXT NOT NULL, "sender" TEXT NOT NULL, "body" TEXT NOT NULL, "received_at" INTEGER NOT NULL, UNIQUE ("source", "source_ref"))',
+      'CREATE TABLE "merchant_categories" ("merchant" TEXT NOT NULL, "category_id" INTEGER NOT NULL REFERENCES categories (id), PRIMARY KEY ("merchant"))',
+      'CREATE TABLE "budgets" ("category_id" INTEGER NOT NULL REFERENCES categories (id), "monthly_limit_minor" INTEGER NOT NULL, PRIMARY KEY ("category_id"))',
+      'CREATE TABLE "settings" ("key" TEXT NOT NULL, "value" TEXT NOT NULL, PRIMARY KEY ("key"))',
+      'CREATE TABLE "senders" ("address" TEXT NOT NULL, "wallet_id" INTEGER NULL REFERENCES wallets (id), PRIMARY KEY ("address"))',
+      "INSERT INTO categories (name, icon) VALUES ('Other', 'category')",
+      "INSERT INTO wallets (name, provider, opening_balance_minor, last_balance_minor) VALUES ('Cash', 'cash', 5000, NULL), ('Meezan', 'meezan', 0, 777700)",
+      "INSERT INTO transactions (wallet_id, direction, amount_minor, category_id, occurred_at, source) VALUES (1, 'debit', 250, 1, 1796000000, 'manual')",
+      "INSERT INTO settings (key, value) VALUES ('smsCursor', '1796000000000')",
+      'PRAGMA user_version = 1',
+    ];
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true; // this test opens a second ledger beside setUp's
+    final old = AppDatabase(NativeDatabase.memory(setup: (raw) => v1.forEach(raw.execute)));
+    addTearDown(old.close);
+
+    expect(await old.customSelect('PRAGMA user_version').map((r) => r.read<int>('user_version')).getSingle(), 2);
+    expect((await old.select(old.wallets).get()).map((w) => (w.name, w.provider, w.openingBalanceMinor, w.lastBalanceMinor, w.icon)), [
+      ('Cash', 'cash', 5000, null, null),
+      ('Meezan', 'meezan', 0, 777700, null),
+    ]);
+    expect((await old.select(old.transactions).get()).single.amountMinor, 250);
+    expect((await old.select(old.settings).get()).single.value, '1796000000000');
+    // Cash still adds up (its 50.00 opening less the 2.50 debit) and Meezan still shows its quote.
+    expect([for (final b in await old.watchBalances().first) b.balance], [4750, 777700]);
+
+    await old.addWallet('Savings', 'savings', 0); // the new column works
+    expect((await old.select(old.wallets).get()).last.icon, 'savings');
   });
 
   test('a user category is added, renamed and deleted; deleting moves its rows to Other and drops its budget; the built-in ones refuse', () async {

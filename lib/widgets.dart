@@ -4,7 +4,6 @@ import 'package:intl/intl.dart';
 import 'db.dart';
 import 'money.dart';
 import 'screens/edit.dart';
-import 'screens/records.dart';
 import 'theme/app_colors.dart';
 import 'theme/category_icons.dart';
 
@@ -310,56 +309,65 @@ class TransactionTile extends StatelessWidget {
   }
 }
 
-/// A wallet's tile: its colour, rounded, with a wallet icon.
+/// How a wallet looks: the icon the user picked, else the plain wallet glyph in the colour of its provider.
+({IconData icon, Color color}) walletLook(Wallet? w) =>
+    walletStyles[w?.icon] ??
+    (icon: Icons.account_balance_wallet, color: walletColors[w?.provider] ?? walletColorFallback);
+
+/// A wallet's tile: its colour, rounded, with its icon.
 class WalletIcon extends StatelessWidget {
   const WalletIcon(this.wallet, {super.key});
   final Wallet wallet;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: 44,
-    height: 44,
-    decoration: BoxDecoration(
-      color: walletColors[wallet.provider] ?? walletColorFallback,
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: const Icon(Icons.account_balance_wallet, color: Colors.white),
-  );
+  Widget build(BuildContext context) {
+    final look = walletLook(wallet);
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(color: look.color, borderRadius: BorderRadius.circular(10)),
+      child: Icon(look.icon, color: Colors.white),
+    );
+  }
 }
 
-/// A wallet with its balance and how old that is; tapping opens that wallet's transactions.
-class WalletCard extends StatelessWidget {
-  const WalletCard(this.wallet, this.balance, {super.key});
-  final Wallet wallet;
-  final int? balance; // null until a message from the wallet quotes one
+/// What went out of each wallet and what came in, added up from [rows] (a month's, without Transfers); every wallet in
+/// [wallets] has an entry. Account analysis and the Wallets tab both read it, so the two can't disagree.
+({Map<int, int> out, Map<int, int> into}) walletSums(Iterable<Wallet> wallets, Iterable<TxRow> rows) {
+  final out = {for (final w in wallets) w.id: 0};
+  final into = {for (final w in wallets) w.id: 0};
+  for (final r in rows) {
+    final sums = r.tx.direction == 'debit' ? out : into;
+    sums[r.tx.walletId] = (sums[r.tx.walletId] ?? 0) + r.tx.amountMinor;
+  }
+  return (out: out, into: into);
+}
+
+/// A label (`This period:`) and two outlined chips: what went out in red, what came in in green.
+class SpentReceived extends StatelessWidget {
+  const SpentReceived(this.out, this.into, {super.key, this.label = 'This period:'});
+  final int out;
+  final int into;
+  final String label;
+
+  Widget _chip(String text, Color c) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      border: Border.all(color: c),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text(text, style: TextStyle(color: c, fontSize: 13)),
+  );
 
   @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(top: 8),
-    elevation: 0,
-    color: AppColors.card,
-    shape: cardShape(),
-    child: ListTile(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => TransactionsScreen(title: wallet.name, walletId: wallet.id)),
-      ),
-      leading: WalletIcon(wallet),
-      title: Text(wallet.name),
-      subtitle: balance == null
-          ? const Text('No balance in its messages yet', style: mutedStyle)
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Balance: ${formatMinor(balance!)}',
-                  style: TextStyle(color: balance! < 0 ? AppColors.expense : AppColors.income),
-                ),
-                // The quote's own date: the message may be old, and later payments are not subtracted.
-                if (wallet.lastBalanceAt != null)
-                  Text('as of ${DateFormat('MMM d, h:mm a').format(wallet.lastBalanceAt!)}', style: mutedStyle),
-              ],
-            ),
-    ),
+  Widget build(BuildContext context) => Wrap(
+    spacing: 6,
+    runSpacing: 4,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(label, style: mutedStyle),
+      _chip('-${formatMinor(out)}', AppColors.expense),
+      _chip('+${formatMinor(into)}', AppColors.income),
+    ],
   );
 }

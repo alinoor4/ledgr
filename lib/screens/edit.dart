@@ -7,7 +7,6 @@ import '../db.dart';
 import '../money.dart';
 import '../sync.dart';
 import '../theme/app_colors.dart';
-import '../theme/category_icons.dart';
 import '../widgets.dart';
 
 /// What a message already tells us, to prefill the add form: a review item, or a pasted message.
@@ -347,8 +346,7 @@ class _EditFormState extends State<_EditForm> {
     ),
   );
 
-  Widget _walletIcon(Wallet? w) =>
-      Icon(Icons.account_balance_wallet, color: walletColors[w?.provider] ?? walletColorFallback);
+  Widget _walletIcon(Wallet? w) => Icon(walletLook(w).icon, color: walletLook(w).color);
 
   /// The wallet button [label], showing wallet [id]; [set] takes the one picked.
   Widget _walletChoice(String label, int? id, void Function(int) set) {

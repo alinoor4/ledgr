@@ -32,3 +32,16 @@ const categoryStyles = <String, ({IconData icon, Color color})>{
 /// Wallet tile colour per provider key (`wallets.provider`); M2 adds JazzCash and the rest.
 const walletColors = <String, Color>{'cash': Color(0xFF66BB6A)};
 const walletColorFallback = Color(0xFF90A4AE);
+
+/// What a wallet can wear, keyed by the text stored in `wallets.icon` (a const map for the same reason as
+/// categoryStyles). MyMoney offers cash, card, piggy bank, Mastercard and VISA; these are Material glyphs, and
+/// the same flat tile as the rest of LEDGR.
+const walletStyles = <String, ({IconData icon, Color color})>{
+  'account_balance_wallet': (icon: Icons.account_balance_wallet, color: Color(0xFF90A4AE)),
+  'payments': (icon: Icons.payments, color: Color(0xFF66BB6A)),
+  'credit_card': (icon: Icons.credit_card, color: Color(0xFF64B5F6)),
+  'savings': (icon: Icons.savings, color: Color(0xFFF48FB1)),
+  'account_balance': (icon: Icons.account_balance, color: Color(0xFF9575CD)),
+  'smartphone': (icon: Icons.smartphone, color: Color(0xFFFFB74D)),
+  'trending_up': (icon: Icons.trending_up, color: Color(0xFF4DB6AC)),
+};
