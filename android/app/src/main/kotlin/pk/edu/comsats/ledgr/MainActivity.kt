@@ -4,15 +4,18 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.view.WindowManager
+import androidx.activity.result.contract.ActivityResultContracts
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import org.json.JSONException
 import org.json.JSONObject
@@ -32,6 +35,14 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
         runOnUiThread { channel?.invokeMethod("queued", null) }
     }
     private var channel: MethodChannel? = null
+
+    // Restore's file picker. Registered up front, as Android requires, and `picking` is who gets the answer.
+    private var picking: MethodChannel.Result? = null
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val result = picking ?: return@registerForActivityResult
+        picking = null
+        if (uri == null) result.success(null) else background(result) { copyToCache(uri) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +104,15 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
                     ackNotifs(call.argument<Number>("count")!!.toInt())
                     result.success(null)
                 }
+                "scheduleReminder" -> {
+                    Reminder.set(this, call.argument<Boolean>("on")!!)
+                    result.success(null)
+                }
+                "pickBackup" -> {
+                    picking?.success(null) // a second tap: only the newest asker gets the file
+                    picking = result
+                    picker.launch(arrayOf("*/*")) // a .ledgr file has no type of its own
+                }
                 else -> result.notImplemented()
             }
         }
@@ -105,8 +125,8 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
     }
 
     // Runs [work] on the worker thread and answers on the main thread, where a channel reply has to be sent.
-    // Only the SMS queries go through here; the notification queue file stays on the main thread because
-    // NotifListener appends to it without a lock (see queue()).
+    // The SMS queries and the picked backup go through here; the notification queue file stays on the main
+    // thread because NotifListener appends to it without a lock (see queue()).
     private fun background(result: MethodChannel.Result, work: () -> Any?) = worker.execute {
         try {
             val answer = work()
@@ -114,6 +134,31 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
         } catch (e: Exception) {
             runOnUiThread { result.error("native", e.message, null) }
         }
+    }
+
+    // A copy of the picked file where SQLite can open it (a content:// URI has no path). Dart deletes it. Capped, so
+    // that a video picked by mistake can't fill the storage the ledger itself writes to.
+    private fun copyToCache(uri: Uri): String {
+        val copy = File(cacheDir, "restore.ledgr")
+        try {
+            contentResolver.openInputStream(uri)!!.use { input ->
+                copy.outputStream().use { out ->
+                    val chunk = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_BACKUP_BYTES) throw IOException("That file is too big to be a LEDGR backup.")
+                        out.write(chunk, 0, n)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            copy.delete() // Dart never learns the path of a copy that failed
+            throw e
+        }
+        return copy.path
     }
 
     // Wallet SMS newer than afterMs, oldest first. The sender filter runs inside Android's
@@ -204,6 +249,8 @@ class MainActivity : FlutterFragmentActivity() {   // local_auth needs a Fragmen
     }
 
     companion object {
+        private const val MAX_BACKUP_BYTES = 50L * 1024 * 1024 // a ledger is well under 1 MB today
+
         // NotifListener calls this after it queues a notification: null unless a LEDGR window is open.
         @Volatile var onQueued: (() -> Unit)? = null
     }

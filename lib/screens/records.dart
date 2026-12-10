@@ -39,7 +39,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
                 : ListView(
                     physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), // room for the + button over the last row
-                    children: _dayRows(rows),
+                    children: dayRows(pairTransfers(rows)),
                   ),
           ),
         ),
@@ -61,7 +61,7 @@ class TransactionsScreen extends StatelessWidget {
       () => db.watchTx(walletId: walletId),
       (context, rows) => rows.isEmpty
           ? const EmptyState(Icons.receipt_long, 'No transactions yet.')
-          : ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), children: _dayRows(rows)),
+          : ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), children: dayRows(pairTransfers(rows))),
     ),
     floatingActionButton: FloatingActionButton(
       onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EditScreen())),
@@ -71,11 +71,12 @@ class TransactionsScreen extends StatelessWidget {
   );
 }
 
-/// The tiles for [rows] (newest first), a transfer's two legs as one, with a date heading above each new day.
-List<Widget> _dayRows(List<TxRow> rows) {
+/// The tiles for [cards] (newest first, as pairTransfers gives them: a transfer's two legs are one), with a date
+/// heading above each new day.
+List<Widget> dayRows(List<(TxRow, TxRow?)> cards) {
   final items = <Widget>[];
   DateTime? day;
-  for (final (r, other) in pairTransfers(rows)) {
+  for (final (r, other) in cards) {
     final at = r.tx.occurredAt;
     if (day == null || !sameDay(day, at)) {
       day = at;
@@ -94,9 +95,13 @@ class _DayHeader extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     margin: const EdgeInsets.only(top: 16),
     padding: const EdgeInsets.only(bottom: 4),
-    decoration: const BoxDecoration(
+    decoration: BoxDecoration(
       border: Border(bottom: BorderSide(color: AppColors.border)),
     ),
-    child: Text(DateFormat('MMM dd, EEEE').format(day), style: const TextStyle(fontWeight: FontWeight.bold)),
+    child: Text(
+      // a wallet's history and a search reach back past this year
+      DateFormat(day.year == DateTime.now().year ? 'MMM dd, EEEE' : 'MMM dd, yyyy, EEEE').format(day),
+      style: const TextStyle(fontWeight: FontWeight.bold),
+    ),
   );
 }

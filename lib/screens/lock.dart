@@ -122,11 +122,11 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.lock_outline, size: 64, color: AppColors.accent),
+                      Icon(Icons.lock_outline, size: 64, color: AppColors.accent),
                       const SizedBox(height: 16),
                       Text('LEDGR is locked', style: Theme.of(context).textTheme.headlineSmall),
                       const SizedBox(height: 4),
-                      const Text('Your ledger stays on this phone.', style: AppTheme.paragraph),
+                      Text('Your ledger stays on this phone.', style: AppTheme.paragraph),
                       const SizedBox(height: 24),
                       OutlinedButton.icon(
                         onPressed: _unlock,

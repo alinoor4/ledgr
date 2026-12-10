@@ -43,6 +43,33 @@ class Draft {
   final int? reviewId;
 }
 
+/// Asks, then deletes [tx], and with [linked] its whole transfer (deleteTransfer). The form's bin and a record's
+/// details both come here. False if the user backed out.
+Future<bool> confirmDelete(BuildContext context, Tx tx, {required bool linked}) async {
+  final sure = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(linked ? 'Delete this transfer?' : 'Delete this transaction?'),
+      content: Text(
+        linked
+            ? 'The rows LEDGR added for it are removed. A payment read from a text or notification stays in your ledger.'
+            : 'It is removed from your ledger.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
+        TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('DELETE')),
+      ],
+    ),
+  );
+  if (sure != true) return false;
+  if (linked) {
+    await deleteTransfer(db, tx);
+  } else {
+    await (db.delete(db.transactions)..where((t) => t.id.equals(tx.id))).go();
+  }
+  return true;
+}
+
 /// Add a transaction (optionally prefilled from a [draft]), or edit and delete [row]: MyMoney's add screen, with its
 /// INCOME | EXPENSE | TRANSFER switch and calculator keypad. The keypad's sum is worked out by evalMinor, so the
 /// amount is stored as integer paisa. A transfer is two linked rows (saveTransfer in sync.dart).
@@ -156,6 +183,8 @@ class _EditFormState extends State<_EditForm> {
   }
 
   int _defaultCategory(bool debit) => widget.categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Income')).id;
+
+  String get _direction => _debit ? 'debit' : 'credit';
 
   /// A transfer's From wallet ([from]) or To wallet: the row's own wallet is the From side when the row is a debit.
   int? _side(bool from) => from == _debit ? _walletId : _otherId;
@@ -302,30 +331,7 @@ class _EditFormState extends State<_EditForm> {
   }
 
   Future<void> _delete() async {
-    final linked = widget.peer != null;
-    final sure = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(linked ? 'Delete this transfer?' : 'Delete this transaction?'),
-        content: Text(
-          linked
-              ? 'The rows LEDGR added for it are removed. A payment read from a text or notification stays in your ledger.'
-              : 'It is removed from your ledger.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('DELETE')),
-        ],
-      ),
-    );
-    if (sure != true) return;
-    final tx = widget.row!.tx;
-    if (linked) {
-      await deleteTransfer(db, tx);
-    } else {
-      await (db.delete(db.transactions)..where((t) => t.id.equals(tx.id))).go();
-    }
-    if (mounted) Navigator.pop(context);
+    if (await confirmDelete(context, widget.row!.tx, linked: widget.peer != null) && mounted) Navigator.pop(context);
   }
 
   /// MyMoney's picker button: [label] over an outlined button that shows the choice, or the label until there is one.
@@ -379,6 +385,7 @@ class _EditFormState extends State<_EditForm> {
   Widget build(BuildContext context) {
     final category = widget.categories.firstWhere((c) => c.id == _categoryId);
     final shown = _sum.isEmpty ? '0' : _sum;
+    final type = _transfer ? 'transfer' : _direction;
     return Scaffold(
       appBar: AppBar(
         leading: const CloseButton(),
@@ -393,26 +400,37 @@ class _EditFormState extends State<_EditForm> {
         padding: const EdgeInsets.all(16),
         children: [
           SegmentedButton<String>(
+            // The check sits in the label: SegmentedButton's own gets a fixed padding that broke "EXPENSE" in two
+            // on a 360 dp phone.
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
             segments: [
               // A linked transfer stays one (delete it to undo it). A review item is saved as its message first.
-              ButtonSegment(value: 'credit', label: const Text('INCOME'), enabled: widget.peer == null),
-              ButtonSegment(value: 'debit', label: const Text('EXPENSE'), enabled: widget.peer == null),
-              ButtonSegment(value: 'transfer', label: const Text('TRANSFER'), enabled: widget.draft?.sourceRef == null),
+              for (final (value, label, enabled) in [
+                ('credit', 'INCOME', widget.peer == null),
+                ('debit', 'EXPENSE', widget.peer == null),
+                ('transfer', 'TRANSFER', widget.draft?.sourceRef == null),
+              ])
+                ButtonSegment(
+                  value: value,
+                  enabled: enabled,
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (value == type)
+                        const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.check, size: 18)),
+                      Flexible(child: Text(label)), // at a large font size it wraps rather than overflows
+                    ],
+                  ),
+                ),
             ],
-            selected: {
-              _transfer
-                  ? 'transfer'
-                  : _debit
-                  ? 'debit'
-                  : 'credit',
-            },
+            selected: {type},
             onSelectionChanged: (s) => setState(() {
               _transfer = s.first == 'transfer';
               if (_transfer) return;
-              final debit = s.first == 'debit';
-              // The category follows the type unless the user picked one themselves.
-              if (_categoryId == _defaultCategory(_debit)) _categoryId = _defaultCategory(debit);
-              _debit = debit;
+              _debit = s.first == 'debit';
+              // The category follows the type, unless the one chosen suits it (Transfers suits both).
+              if (!fitsDirection(category, _direction)) _categoryId = _defaultCategory(_debit);
             }),
           ),
           const SizedBox(height: 16),
@@ -427,8 +445,11 @@ class _EditFormState extends State<_EditForm> {
                     _walletChoice('Account', _walletId, (id) => _walletId = id),
                     const SizedBox(width: 8),
                     _choice('Category', CategoryDisc(category, size: 24), category.name, () async {
+                      // The ones for this type, and the one already chosen (an old row may hold one that isn't).
                       final picked = await _sheet([
-                        for (final c in widget.categories) (c.id, CategoryDisc(c, size: 32), c.name),
+                        for (final c in widget.categories)
+                          if (fitsDirection(c, _direction) || c.id == _categoryId)
+                            (c.id, CategoryDisc(c, size: 32), c.name),
                       ]);
                       if (picked != null) setState(() => _categoryId = picked);
                     }),
@@ -477,7 +498,7 @@ class _EditFormState extends State<_EditForm> {
               liveRegion: true,
               child: Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text(_error!, style: const TextStyle(color: AppColors.expense)),
+                child: Text(_error!, style: TextStyle(color: AppColors.expense)),
               ),
             ),
           const SizedBox(height: 6),
@@ -487,7 +508,7 @@ class _EditFormState extends State<_EditForm> {
               Expanded(
                 child: TextButton(onPressed: _pickDate, child: Text(DateFormat('MMM dd, y').format(_at))),
               ),
-              const SizedBox(height: 24, child: VerticalDivider(color: AppColors.border)),
+              SizedBox(height: 24, child: VerticalDivider(color: AppColors.border)),
               Expanded(
                 child: TextButton(onPressed: _pickTime, child: Text(DateFormat.jm().format(_at))),
               ),

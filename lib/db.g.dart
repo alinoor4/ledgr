@@ -526,8 +526,24 @@ class $CategoriesTable extends Categories
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _typeMeta = const VerificationMeta('type');
   @override
-  List<GeneratedColumn> get $columns => [id, name, icon, excludeFromTotals];
+  late final GeneratedColumn<String> type = GeneratedColumn<String>(
+    'type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('expense'),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    icon,
+    excludeFromTotals,
+    type,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -568,6 +584,12 @@ class $CategoriesTable extends Categories
         ),
       );
     }
+    if (data.containsKey('type')) {
+      context.handle(
+        _typeMeta,
+        type.isAcceptableOrUnknown(data['type']!, _typeMeta),
+      );
+    }
     return context;
   }
 
@@ -593,6 +615,10 @@ class $CategoriesTable extends Categories
         DriftSqlType.bool,
         data['${effectivePrefix}exclude_from_totals'],
       )!,
+      type: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}type'],
+      )!,
     );
   }
 
@@ -607,11 +633,16 @@ class Category extends DataClass implements Insertable<Category> {
   final String name;
   final String icon;
   final bool excludeFromTotals;
+
+  /// 'expense' | 'income' | 'both' (schema v3): which payments the add form offers it for, and which section of
+  /// Categories it sits in. Only Transfers is 'both'. A transaction keeps its category whatever the type says.
+  final String type;
   const Category({
     required this.id,
     required this.name,
     required this.icon,
     required this.excludeFromTotals,
+    required this.type,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -620,6 +651,7 @@ class Category extends DataClass implements Insertable<Category> {
     map['name'] = Variable<String>(name);
     map['icon'] = Variable<String>(icon);
     map['exclude_from_totals'] = Variable<bool>(excludeFromTotals);
+    map['type'] = Variable<String>(type);
     return map;
   }
 
@@ -629,6 +661,7 @@ class Category extends DataClass implements Insertable<Category> {
       name: Value(name),
       icon: Value(icon),
       excludeFromTotals: Value(excludeFromTotals),
+      type: Value(type),
     );
   }
 
@@ -642,6 +675,7 @@ class Category extends DataClass implements Insertable<Category> {
       name: serializer.fromJson<String>(json['name']),
       icon: serializer.fromJson<String>(json['icon']),
       excludeFromTotals: serializer.fromJson<bool>(json['excludeFromTotals']),
+      type: serializer.fromJson<String>(json['type']),
     );
   }
   @override
@@ -652,6 +686,7 @@ class Category extends DataClass implements Insertable<Category> {
       'name': serializer.toJson<String>(name),
       'icon': serializer.toJson<String>(icon),
       'excludeFromTotals': serializer.toJson<bool>(excludeFromTotals),
+      'type': serializer.toJson<String>(type),
     };
   }
 
@@ -660,11 +695,13 @@ class Category extends DataClass implements Insertable<Category> {
     String? name,
     String? icon,
     bool? excludeFromTotals,
+    String? type,
   }) => Category(
     id: id ?? this.id,
     name: name ?? this.name,
     icon: icon ?? this.icon,
     excludeFromTotals: excludeFromTotals ?? this.excludeFromTotals,
+    type: type ?? this.type,
   );
   Category copyWithCompanion(CategoriesCompanion data) {
     return Category(
@@ -674,6 +711,7 @@ class Category extends DataClass implements Insertable<Category> {
       excludeFromTotals: data.excludeFromTotals.present
           ? data.excludeFromTotals.value
           : this.excludeFromTotals,
+      type: data.type.present ? data.type.value : this.type,
     );
   }
 
@@ -683,13 +721,14 @@ class Category extends DataClass implements Insertable<Category> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('icon: $icon, ')
-          ..write('excludeFromTotals: $excludeFromTotals')
+          ..write('excludeFromTotals: $excludeFromTotals, ')
+          ..write('type: $type')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, name, icon, excludeFromTotals);
+  int get hashCode => Object.hash(id, name, icon, excludeFromTotals, type);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -697,7 +736,8 @@ class Category extends DataClass implements Insertable<Category> {
           other.id == this.id &&
           other.name == this.name &&
           other.icon == this.icon &&
-          other.excludeFromTotals == this.excludeFromTotals);
+          other.excludeFromTotals == this.excludeFromTotals &&
+          other.type == this.type);
 }
 
 class CategoriesCompanion extends UpdateCompanion<Category> {
@@ -705,17 +745,20 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
   final Value<String> name;
   final Value<String> icon;
   final Value<bool> excludeFromTotals;
+  final Value<String> type;
   const CategoriesCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
     this.icon = const Value.absent(),
     this.excludeFromTotals = const Value.absent(),
+    this.type = const Value.absent(),
   });
   CategoriesCompanion.insert({
     this.id = const Value.absent(),
     required String name,
     required String icon,
     this.excludeFromTotals = const Value.absent(),
+    this.type = const Value.absent(),
   }) : name = Value(name),
        icon = Value(icon);
   static Insertable<Category> custom({
@@ -723,12 +766,14 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     Expression<String>? name,
     Expression<String>? icon,
     Expression<bool>? excludeFromTotals,
+    Expression<String>? type,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (name != null) 'name': name,
       if (icon != null) 'icon': icon,
       if (excludeFromTotals != null) 'exclude_from_totals': excludeFromTotals,
+      if (type != null) 'type': type,
     });
   }
 
@@ -737,12 +782,14 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     Value<String>? name,
     Value<String>? icon,
     Value<bool>? excludeFromTotals,
+    Value<String>? type,
   }) {
     return CategoriesCompanion(
       id: id ?? this.id,
       name: name ?? this.name,
       icon: icon ?? this.icon,
       excludeFromTotals: excludeFromTotals ?? this.excludeFromTotals,
+      type: type ?? this.type,
     );
   }
 
@@ -761,6 +808,9 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     if (excludeFromTotals.present) {
       map['exclude_from_totals'] = Variable<bool>(excludeFromTotals.value);
     }
+    if (type.present) {
+      map['type'] = Variable<String>(type.value);
+    }
     return map;
   }
 
@@ -770,7 +820,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('icon: $icon, ')
-          ..write('excludeFromTotals: $excludeFromTotals')
+          ..write('excludeFromTotals: $excludeFromTotals, ')
+          ..write('type: $type')
           ..write(')'))
         .toString();
   }
@@ -2082,10 +2133,19 @@ class $BudgetsTable extends Budgets with TableInfo<$BudgetsTable, Budget> {
     aliasedName,
     false,
     type: DriftSqlType.int,
-    requiredDuringInsert: false,
+    requiredDuringInsert: true,
     defaultConstraints: GeneratedColumn.constraintIsAlways(
       'REFERENCES categories (id)',
     ),
+  );
+  static const VerificationMeta _monthMeta = const VerificationMeta('month');
+  @override
+  late final GeneratedColumn<String> month = GeneratedColumn<String>(
+    'month',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
   );
   static const VerificationMeta _monthlyLimitMinorMeta = const VerificationMeta(
     'monthlyLimitMinor',
@@ -2099,7 +2159,7 @@ class $BudgetsTable extends Budgets with TableInfo<$BudgetsTable, Budget> {
     requiredDuringInsert: true,
   );
   @override
-  List<GeneratedColumn> get $columns => [categoryId, monthlyLimitMinor];
+  List<GeneratedColumn> get $columns => [categoryId, month, monthlyLimitMinor];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -2117,6 +2177,16 @@ class $BudgetsTable extends Budgets with TableInfo<$BudgetsTable, Budget> {
         _categoryIdMeta,
         categoryId.isAcceptableOrUnknown(data['category_id']!, _categoryIdMeta),
       );
+    } else if (isInserting) {
+      context.missing(_categoryIdMeta);
+    }
+    if (data.containsKey('month')) {
+      context.handle(
+        _monthMeta,
+        month.isAcceptableOrUnknown(data['month']!, _monthMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_monthMeta);
     }
     if (data.containsKey('monthly_limit_minor')) {
       context.handle(
@@ -2133,7 +2203,7 @@ class $BudgetsTable extends Budgets with TableInfo<$BudgetsTable, Budget> {
   }
 
   @override
-  Set<GeneratedColumn> get $primaryKey => {categoryId};
+  Set<GeneratedColumn> get $primaryKey => {categoryId, month};
   @override
   Budget map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
@@ -2141,6 +2211,10 @@ class $BudgetsTable extends Budgets with TableInfo<$BudgetsTable, Budget> {
       categoryId: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}category_id'],
+      )!,
+      month: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}month'],
       )!,
       monthlyLimitMinor: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -2157,12 +2231,18 @@ class $BudgetsTable extends Budgets with TableInfo<$BudgetsTable, Budget> {
 
 class Budget extends DataClass implements Insertable<Budget> {
   final int categoryId;
+  final String month;
   final int monthlyLimitMinor;
-  const Budget({required this.categoryId, required this.monthlyLimitMinor});
+  const Budget({
+    required this.categoryId,
+    required this.month,
+    required this.monthlyLimitMinor,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['category_id'] = Variable<int>(categoryId);
+    map['month'] = Variable<String>(month);
     map['monthly_limit_minor'] = Variable<int>(monthlyLimitMinor);
     return map;
   }
@@ -2170,6 +2250,7 @@ class Budget extends DataClass implements Insertable<Budget> {
   BudgetsCompanion toCompanion(bool nullToAbsent) {
     return BudgetsCompanion(
       categoryId: Value(categoryId),
+      month: Value(month),
       monthlyLimitMinor: Value(monthlyLimitMinor),
     );
   }
@@ -2181,6 +2262,7 @@ class Budget extends DataClass implements Insertable<Budget> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return Budget(
       categoryId: serializer.fromJson<int>(json['categoryId']),
+      month: serializer.fromJson<String>(json['month']),
       monthlyLimitMinor: serializer.fromJson<int>(json['monthlyLimitMinor']),
     );
   }
@@ -2189,19 +2271,23 @@ class Budget extends DataClass implements Insertable<Budget> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'categoryId': serializer.toJson<int>(categoryId),
+      'month': serializer.toJson<String>(month),
       'monthlyLimitMinor': serializer.toJson<int>(monthlyLimitMinor),
     };
   }
 
-  Budget copyWith({int? categoryId, int? monthlyLimitMinor}) => Budget(
-    categoryId: categoryId ?? this.categoryId,
-    monthlyLimitMinor: monthlyLimitMinor ?? this.monthlyLimitMinor,
-  );
+  Budget copyWith({int? categoryId, String? month, int? monthlyLimitMinor}) =>
+      Budget(
+        categoryId: categoryId ?? this.categoryId,
+        month: month ?? this.month,
+        monthlyLimitMinor: monthlyLimitMinor ?? this.monthlyLimitMinor,
+      );
   Budget copyWithCompanion(BudgetsCompanion data) {
     return Budget(
       categoryId: data.categoryId.present
           ? data.categoryId.value
           : this.categoryId,
+      month: data.month.present ? data.month.value : this.month,
       monthlyLimitMinor: data.monthlyLimitMinor.present
           ? data.monthlyLimitMinor.value
           : this.monthlyLimitMinor,
@@ -2212,49 +2298,67 @@ class Budget extends DataClass implements Insertable<Budget> {
   String toString() {
     return (StringBuffer('Budget(')
           ..write('categoryId: $categoryId, ')
+          ..write('month: $month, ')
           ..write('monthlyLimitMinor: $monthlyLimitMinor')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(categoryId, monthlyLimitMinor);
+  int get hashCode => Object.hash(categoryId, month, monthlyLimitMinor);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is Budget &&
           other.categoryId == this.categoryId &&
+          other.month == this.month &&
           other.monthlyLimitMinor == this.monthlyLimitMinor);
 }
 
 class BudgetsCompanion extends UpdateCompanion<Budget> {
   final Value<int> categoryId;
+  final Value<String> month;
   final Value<int> monthlyLimitMinor;
+  final Value<int> rowid;
   const BudgetsCompanion({
     this.categoryId = const Value.absent(),
+    this.month = const Value.absent(),
     this.monthlyLimitMinor = const Value.absent(),
+    this.rowid = const Value.absent(),
   });
   BudgetsCompanion.insert({
-    this.categoryId = const Value.absent(),
+    required int categoryId,
+    required String month,
     required int monthlyLimitMinor,
-  }) : monthlyLimitMinor = Value(monthlyLimitMinor);
+    this.rowid = const Value.absent(),
+  }) : categoryId = Value(categoryId),
+       month = Value(month),
+       monthlyLimitMinor = Value(monthlyLimitMinor);
   static Insertable<Budget> custom({
     Expression<int>? categoryId,
+    Expression<String>? month,
     Expression<int>? monthlyLimitMinor,
+    Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (categoryId != null) 'category_id': categoryId,
+      if (month != null) 'month': month,
       if (monthlyLimitMinor != null) 'monthly_limit_minor': monthlyLimitMinor,
+      if (rowid != null) 'rowid': rowid,
     });
   }
 
   BudgetsCompanion copyWith({
     Value<int>? categoryId,
+    Value<String>? month,
     Value<int>? monthlyLimitMinor,
+    Value<int>? rowid,
   }) {
     return BudgetsCompanion(
       categoryId: categoryId ?? this.categoryId,
+      month: month ?? this.month,
       monthlyLimitMinor: monthlyLimitMinor ?? this.monthlyLimitMinor,
+      rowid: rowid ?? this.rowid,
     );
   }
 
@@ -2264,8 +2368,14 @@ class BudgetsCompanion extends UpdateCompanion<Budget> {
     if (categoryId.present) {
       map['category_id'] = Variable<int>(categoryId.value);
     }
+    if (month.present) {
+      map['month'] = Variable<String>(month.value);
+    }
     if (monthlyLimitMinor.present) {
       map['monthly_limit_minor'] = Variable<int>(monthlyLimitMinor.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
     }
     return map;
   }
@@ -2274,7 +2384,9 @@ class BudgetsCompanion extends UpdateCompanion<Budget> {
   String toString() {
     return (StringBuffer('BudgetsCompanion(')
           ..write('categoryId: $categoryId, ')
-          ..write('monthlyLimitMinor: $monthlyLimitMinor')
+          ..write('month: $month, ')
+          ..write('monthlyLimitMinor: $monthlyLimitMinor, ')
+          ..write('rowid: $rowid')
           ..write(')'))
         .toString();
   }
@@ -3172,12 +3284,14 @@ typedef $$CategoriesTableCreateCompanionBuilder = CategoriesCompanion Function({
   required String name,
   required String icon,
   Value<bool> excludeFromTotals,
+  Value<String> type,
 });
 typedef $$CategoriesTableUpdateCompanionBuilder = CategoriesCompanion Function({
   Value<int> id,
   Value<String> name,
   Value<String> icon,
   Value<bool> excludeFromTotals,
+  Value<String> type,
 });
 
 final class $$CategoriesTableReferences
@@ -3269,6 +3383,11 @@ class $$CategoriesTableFilterComposer
 
   ColumnFilters<bool> get excludeFromTotals => $composableBuilder(
     column: $table.excludeFromTotals,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get type => $composableBuilder(
+    column: $table.type,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3376,6 +3495,11 @@ class $$CategoriesTableOrderingComposer
     column: $table.excludeFromTotals,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CategoriesTableAnnotationComposer
@@ -3400,6 +3524,9 @@ class $$CategoriesTableAnnotationComposer
     column: $table.excludeFromTotals,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get type =>
+      $composableBuilder(column: $table.type, builder: (column) => column);
 
   Expression<T> transactionsRefs<T extends Object>(
     Expression<T> Function($$TransactionsTableAnnotationComposer a) f,
@@ -3514,11 +3641,13 @@ class $$CategoriesTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<String> icon = const Value.absent(),
                 Value<bool> excludeFromTotals = const Value.absent(),
+                Value<String> type = const Value.absent(),
               }) => CategoriesCompanion(
                 id: id,
                 name: name,
                 icon: icon,
                 excludeFromTotals: excludeFromTotals,
+                type: type,
               ),
           createCompanionCallback:
               ({
@@ -3526,11 +3655,13 @@ class $$CategoriesTableTableManager
                 required String name,
                 required String icon,
                 Value<bool> excludeFromTotals = const Value.absent(),
+                Value<String> type = const Value.absent(),
               }) => CategoriesCompanion.insert(
                 id: id,
                 name: name,
                 icon: icon,
                 excludeFromTotals: excludeFromTotals,
+                type: type,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -4654,12 +4785,16 @@ typedef $$MerchantCategoriesTableProcessedTableManager =
       PrefetchHooks Function({bool categoryId})
     >;
 typedef $$BudgetsTableCreateCompanionBuilder = BudgetsCompanion Function({
-  Value<int> categoryId,
+  required int categoryId,
+  required String month,
   required int monthlyLimitMinor,
+  Value<int> rowid,
 });
 typedef $$BudgetsTableUpdateCompanionBuilder = BudgetsCompanion Function({
   Value<int> categoryId,
+  Value<String> month,
   Value<int> monthlyLimitMinor,
+  Value<int> rowid,
 });
 
 final class $$BudgetsTableReferences
@@ -4693,6 +4828,11 @@ class $$BudgetsTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnFilters<String> get month => $composableBuilder(
+    column: $table.month,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<int> get monthlyLimitMinor => $composableBuilder(
     column: $table.monthlyLimitMinor,
     builder: (column) => ColumnFilters(column),
@@ -4731,6 +4871,11 @@ class $$BudgetsTableOrderingComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnOrderings<String> get month => $composableBuilder(
+    column: $table.month,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get monthlyLimitMinor => $composableBuilder(
     column: $table.monthlyLimitMinor,
     builder: (column) => ColumnOrderings(column),
@@ -4769,6 +4914,9 @@ class $$BudgetsTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  GeneratedColumn<String> get month =>
+      $composableBuilder(column: $table.month, builder: (column) => column);
+
   GeneratedColumn<int> get monthlyLimitMinor => $composableBuilder(
     column: $table.monthlyLimitMinor,
     builder: (column) => column,
@@ -4827,18 +4975,26 @@ class $$BudgetsTableTableManager
           updateCompanionCallback:
               ({
                 Value<int> categoryId = const Value.absent(),
+                Value<String> month = const Value.absent(),
                 Value<int> monthlyLimitMinor = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
               }) => BudgetsCompanion(
                 categoryId: categoryId,
+                month: month,
                 monthlyLimitMinor: monthlyLimitMinor,
+                rowid: rowid,
               ),
           createCompanionCallback:
               ({
-                Value<int> categoryId = const Value.absent(),
+                required int categoryId,
+                required String month,
                 required int monthlyLimitMinor,
+                Value<int> rowid = const Value.absent(),
               }) => BudgetsCompanion.insert(
                 categoryId: categoryId,
+                month: month,
                 monthlyLimitMinor: monthlyLimitMinor,
+                rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
               .map(

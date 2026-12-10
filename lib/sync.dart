@@ -483,26 +483,72 @@ Future<DateTime?> _cursor(AppDatabase db) async {
   return row == null ? null : DateTime.fromMillisecondsSinceEpoch(int.parse(row.value));
 }
 
+DateTime _sixMonthsAgo(DateTime now) => DateTime(now.year, now.month - 6, now.day);
+
+/// Whether the SMS have been given a starting point: the first-run screens or the first sync set it.
+Future<bool> hasStartingPoint(AppDatabase db) async => await _cursor(db) != null;
+
+/// The first-run answer to "Import the last 6 months?": the first sync reads from here and doesn't ask.
+Future<void> setStartingPoint(AppDatabase db, {required bool sixMonths}) {
+  final from = sixMonths ? _sixMonthsAgo(DateTime.now()) : DateTime.now();
+  return db
+      .into(db.settings)
+      .insertOnConflictUpdate(SettingsCompanion.insert(key: _cursorKey, value: '${from.millisecondsSinceEpoch}'));
+}
+
 Future<Imported>? _running;
+var _holds = 0; // callers of withoutSync still at work (a restore holds it twice)
+
+/// Runs [work], which copies or replaces the whole ledger (Backup, Restore, Reset), with no sync running and none
+/// starting: a sync that stored notifications in the old ledger would lose them for good when it is replaced, because
+/// the queue drops a line once it is stored. A sync asked for meanwhile does nothing, and its notification stays
+/// queued for the next one.
+Future<T> withoutSync<T>(Future<T> Function() work) async {
+  _holds++;
+  try {
+    try {
+      await _running; // one that already started finishes first
+    } catch (_) {} // whoever started it reports why it failed
+    return await work();
+  } finally {
+    _holds--;
+  }
+}
 
 /// Reads the SMS of the wallets LEDGR knows, imports them, asks about any new sender, then imports
 /// the wallet notifications the listener has queued. Only one runs at a time: a pull-down and the
-/// Sync screen can overlap, and the second caller gets the first's result.
-/// [askHistory] is the first-run question "Import the last 6 months?"; [askSenders] is the
-/// first-time prompt and must come back with an answer for every sender.
+/// Sync screen can overlap, and the second caller gets the first's result. [sms] false, without SMS access, imports
+/// the notifications only.
+/// [askHistory] is the question "Import the last 6 months?" (the first-run screens usually answered it already);
+/// [askSenders] is the first-time prompt and must come back with an answer for every sender.
 Future<Imported> syncSms(
   AppDatabase db, {
+  bool sms = true,
   required Future<bool> Function() askHistory,
   required Future<List<SenderChoice>> Function(List<String> senders) askSenders,
-}) => _running ??= _syncAll(db, askHistory, askSenders).whenComplete(() => _running = null);
+}) => _holds > 0
+    ? Future.value(Imported())
+    : _running ??= _syncAll(db, sms, askHistory, askSenders).whenComplete(() => _running = null);
+
+/// Throws away the notifications the listener has queued and nobody has imported (Delete & Reset): they are plain
+/// text, and "delete everything" shouldn't leave them behind.
+Future<void> dropQueuedNotifs() async {
+  final queued = await _native.invokeListMethod<Map>('readNotifs') ?? [];
+  if (queued.isNotEmpty) await _native.invokeMethod('ackNotifs', {'count': queued.length});
+}
+
+/// Opens Android's file picker and returns a copy of the file the user chose, in the app's cache (the caller deletes
+/// it), or null if they backed out.
+Future<String?> pickBackupFile() => _native.invokeMethod<String>('pickBackup');
 
 // Outside _sync, which returns early whenever no new sender turned up (nearly every time).
 Future<Imported> _syncAll(
   AppDatabase db,
+  bool sms,
   Future<bool> Function() askHistory,
   Future<List<SenderChoice>> Function(List<String> senders) askSenders,
 ) async {
-  final out = await _sync(db, askHistory, askSenders);
+  final out = sms ? await _sync(db, askHistory, askSenders) : Imported();
   out.add(await _drainNotifs(db));
   return out;
 }
@@ -543,6 +589,9 @@ Future<bool> notifAccess() async => await _native.invokeMethod<bool>('notifAcces
 /// Opens Android's notification-access page: only the user can switch it on.
 Future<void> openNotifAccess() => _native.invokeMethod('openNotifAccess');
 
+/// Arms or cancels the daily reminder, which is Android's alarm (Reminder.kt). The ledger keeps the setting.
+Future<void> scheduleReminder(bool on) => _native.invokeMethod('scheduleReminder', {'on': on});
+
 Future<Imported> _sync(
   AppDatabase db,
   Future<bool> Function() askHistory,
@@ -550,7 +599,7 @@ Future<Imported> _sync(
 ) async {
   final out = Imported();
   final now = DateTime.now();
-  final sixMonthsAgo = DateTime(now.year, now.month - 6, now.day);
+  final sixMonthsAgo = _sixMonthsAgo(now);
   final answered = await db.select(db.senders).get();
   // Wallet senders are read. Ignored ones (null wallet) and the network promo senders are only
   // "known", so their text never reaches the app.

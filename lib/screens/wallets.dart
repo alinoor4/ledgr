@@ -84,7 +84,7 @@ class _WalletCard extends StatelessWidget {
           leading: WalletIcon(wallet),
           title: Text(wallet.name),
           subtitle: balance == null
-              ? const Text('No balance in its messages yet', style: mutedStyle)
+              ? Text('No balance in its messages yet', style: mutedStyle)
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -219,7 +219,7 @@ class _WalletDialogState extends State<_WalletDialog> {
           onChanged: (_) => setState(() => _nameError = null),
         ),
         const SizedBox(height: 16),
-        const Text('Icon', style: mutedStyle),
+        Text('Icon', style: mutedStyle),
         Wrap(
           children: [
             for (final key in walletStyles.keys)

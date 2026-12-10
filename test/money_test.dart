@@ -31,4 +31,13 @@ void main() {
     expect(formatMinor(0), 'Rs 0.00');
     expect(formatMinor(-120000), '-Rs 1,200.00');
   });
+
+  test('without decimals formatMinor rounds to whole rupees', () {
+    showDecimals = false;
+    addTearDown(() => showDecimals = true);
+    expect(formatMinor(125050), 'Rs 1,251');
+    expect(formatMinor(125049), 'Rs 1,250');
+    expect(formatMinor(-50), '-Rs 1');
+    expect(formatMinor(-40), 'Rs 0'); // not "-Rs 0"
+  });
 }

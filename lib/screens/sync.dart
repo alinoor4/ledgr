@@ -11,12 +11,34 @@ import '../theme/app_colors.dart';
 import '../widgets.dart';
 import 'edit.dart';
 
+/// The one plain paragraph the plan asks for, before Android's own permission dialog.
+const smsAccessWhy =
+    'LEDGR reads the text only of SMS from senders you\'ve approved, and the filter runs inside '
+    'Android\'s own query. For any other sender it learns only the ID, and only when a message '
+    'mentions a transfer, so it can ask you first.';
+
+const historyWhy =
+    'LEDGR can read your older wallet messages once, so Analysis has history from day one. Otherwise it starts '
+    'from now.';
+
+const notifAccessWhy =
+    'Payments from the NayaPay, JazzCash, Meezan and Mashreq NEO apps arrive as notifications, and a text '
+    'message that reports the same payment is normally counted once. Android warns that this access covers '
+    'every app\'s; LEDGR keeps only those four apps\' and drops the rest before reading them.';
+
+const autoStartAdvice =
+    'Payments stop arriving after the phone has been idle for a while? Allow LEDGR to start automatically in '
+    'the phone\'s app or battery settings (the name differs by brand). LEDGR reconnects whenever you open it. '
+    'On Android 13 or newer the switch can be greyed out for an app installed from a file: open LEDGR\'s App '
+    'info, tap ⋮ and choose "Allow restricted settings".';
+
 Completer<void>? _busy; // the run in progress
 
 /// Pulling down on a tab and "Sync now" both end up here: ask for SMS access if LEDGR doesn't have
 /// it, sync, and say what happened. One run at a time. LEDGR also calls it [quiet] each time it opens and
 /// whenever a notification is queued: that run never asks for anything, speaks only when it found
-/// something and fails without a word (a pull-down shows why).
+/// something and fails without a word (a pull-down shows why). Without SMS access a quiet run still imports the
+/// queued notifications, which need only their own switch.
 Future<void> runSync(BuildContext context, {bool quiet = false}) async {
   final messenger = ScaffoldMessenger.of(context); // before the first await, while the context is surely there
   // Every run waits its turn, a quiet one too: the notification that poked it may have been queued after the run in
@@ -25,12 +47,16 @@ Future<void> runSync(BuildContext context, {bool quiet = false}) async {
     await _busy!.future;
   }
   final mine = _busy = Completer<void>();
-  void say(String text, {SnackBarAction? action}) => messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text), action: action));
+  void say(String text, {SnackBarAction? action}) {
+    // A quiet run shows its line after whatever is up (a restore's result, say) instead of wiping it.
+    if (!quiet) messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(text), action: action));
+  }
+
   try {
-    if (!await Permission.sms.isGranted) {
-      if (quiet || !context.mounted || !await _explain(context)) return;
+    var sms = await Permission.sms.isGranted;
+    if (!sms && !quiet) {
+      if (!context.mounted || !await _explain(context)) return;
       final status = await Permission.sms.request();
       if (!status.isGranted) {
         say(
@@ -41,10 +67,12 @@ Future<void> runSync(BuildContext context, {bool quiet = false}) async {
         );
         return;
       }
+      sms = true;
     }
     if (!context.mounted) return;
     final result = await syncSms(
       db,
+      sms: sms,
       askHistory: () => _askHistory(context),
       askSenders: (senders) => _askSenders(context, senders),
     );
@@ -57,17 +85,12 @@ Future<void> runSync(BuildContext context, {bool quiet = false}) async {
   }
 }
 
-/// The one plain paragraph the plan asks for, before Android's own permission dialog.
 Future<bool> _explain(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Read your wallet SMS?'),
-        content: const Text(
-          'LEDGR reads the text only of SMS from senders you\'ve approved, and the filter runs inside '
-          'Android\'s own query. For any other sender it learns only the ID, and only when a message '
-          'mentions a transfer, so it can ask you first.',
-        ),
+        content: const Text(smsAccessWhy),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('NOT NOW')),
           TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('CONTINUE')),
@@ -83,10 +106,7 @@ Future<bool> _askHistory(BuildContext context) async {
         barrierDismissible: false,
         builder: (context) => AlertDialog(
           title: const Text('Import the last 6 months?'),
-          content: const Text(
-            'LEDGR can read your older wallet messages once, so Analysis has history from day one. '
-            'Otherwise it starts from now.',
-          ),
+          content: const Text(historyWhy),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ONLY NEW')),
             TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('IMPORT')),
@@ -155,7 +175,7 @@ class _SenderPromptState extends State<_SenderPrompt> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            const Text(
+            Text(
               'Track a sender to add its transfers to your ledger. If you ignore it, LEDGR never asks about it again.',
               style: mutedStyle,
             ),
@@ -219,28 +239,13 @@ class SyncScreen extends StatelessWidget {
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.sync),
           title: const Text('Sync now'),
-          subtitle: const Text('Pulling down on any tab does the same', style: mutedStyle),
+          subtitle: Text('Pulling down on any tab does the same', style: mutedStyle),
           onTap: () => runSync(context),
         ),
-        const _Access(
-          icon: Icons.notifications_outlined,
-          name: 'Notification access',
-          about:
-              'Payments from the NayaPay, JazzCash, Meezan and Mashreq NEO apps arrive as notifications, and a text '
-              'message that reports the same payment is normally counted once. Android warns that this access covers '
-              'every app\'s; LEDGR keeps only those four apps\' and drops the rest before reading them.',
-          check: notifAccess,
-          open: openNotifAccess,
-        ),
-        const Padding(
+        const NotifAccessTile(),
+        Padding(
           padding: EdgeInsets.only(bottom: 8),
-          child: Text(
-            'Payments stop arriving after the phone has been idle for a while? Allow LEDGR to start automatically in '
-            'the phone\'s app or battery settings (the name differs by brand). LEDGR reconnects whenever you open it. '
-            'On Android 13 or newer the switch can be greyed out for an app installed from a file: open LEDGR\'s App '
-            'info, tap ⋮ and choose "Allow restricted settings".',
-            style: mutedStyle,
-          ),
+          child: Text(autoStartAdvice, style: mutedStyle),
         ),
         const _PasteBox(),
         SectionTitle(
@@ -266,21 +271,19 @@ class SyncScreen extends StatelessWidget {
   }
 }
 
-/// Where a channel that needs the user's switch in Android's settings stands (notification access).
-/// Only the user can switch it on, on Android's own page; this tile opens it and looks again when the user comes back.
-class _Access extends StatefulWidget {
-  const _Access({required this.icon, required this.name, required this.about, required this.check, required this.open});
-  final IconData icon;
-  final String name;
-  final String about;
-  final Future<bool> Function() check;
-  final Future<void> Function() open;
+/// Whether LEDGR may read notifications. Only the user can switch it on, on Android's own page; this tile opens it
+/// and looks again when the user comes back.
+class NotifAccessTile extends StatefulWidget {
+  const NotifAccessTile({super.key, this.explain = true});
+
+  /// Whether the tile says what is read (the first-run page says it itself).
+  final bool explain;
 
   @override
-  State<_Access> createState() => _AccessState();
+  State<NotifAccessTile> createState() => _NotifAccessTileState();
 }
 
-class _AccessState extends State<_Access> with WidgetsBindingObserver {
+class _NotifAccessTileState extends State<NotifAccessTile> with WidgetsBindingObserver {
   bool _on = false;
 
   @override
@@ -302,18 +305,18 @@ class _AccessState extends State<_Access> with WidgetsBindingObserver {
   }
 
   Future<void> _check() async {
-    final on = await widget.check();
+    final on = await notifAccess();
     if (mounted) setState(() => _on = on);
   }
 
   @override
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.zero,
-    isThreeLine: true,
-    leading: Icon(widget.icon),
-    title: Text('${widget.name}: ${_on ? 'on' : 'off'}'),
-    subtitle: Text(widget.about, style: mutedStyle),
-    trailing: TextButton(onPressed: widget.open, child: Text(_on ? 'MANAGE' : 'TURN ON')),
+    isThreeLine: widget.explain,
+    leading: const Icon(Icons.notifications_outlined),
+    title: Text('Notification access: ${_on ? 'on' : 'off'}'),
+    subtitle: widget.explain ? Text(notifAccessWhy, style: mutedStyle) : null,
+    trailing: TextButton(onPressed: openNotifAccess, child: Text(_on ? 'MANAGE' : 'TURN ON')),
   );
 }
 

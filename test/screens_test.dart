@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:ledgr/db.dart';
+import 'package:ledgr/period.dart';
 import 'package:ledgr/screens/analysis.dart';
 import 'package:ledgr/screens/budgets.dart';
 import 'package:ledgr/screens/categories.dart';
@@ -57,7 +58,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppTheme.dark,
+        theme: AppTheme.theme,
         home: Scaffold(body: screen),
       ),
     );
@@ -75,8 +76,8 @@ void main() {
     await show(tester, const BudgetsScreen(), () async {
       await spend('Food', 85000);
       await spend('Bills', 120000);
-      await d.setBudget(cat['Food']!, 100000);
-      await d.setBudget(cat['Bills']!, 100000);
+      await d.setBudget(cat['Food']!, DateTime.now(), 100000);
+      await d.setBudget(cat['Bills']!, DateTime.now(), 100000);
     });
 
     final bars = tester.widgetList<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
@@ -108,6 +109,34 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('a limit is for one month: the next month starts with none, and the dialog names its month', (tester) async {
+    final now = DateTime.now();
+    final next = DateTime(now.year, now.month + 1);
+    await show(tester, const BudgetsScreen(), () async {
+      await spend('Food', 85000);
+      await d.setBudget(cat['Food']!, now, 100000);
+    });
+    expect(find.text('SET BUDGET'), findsNWidgets(5)); // all but Food
+
+    await tester.tap(find.byTooltip('Next month'));
+    await settle(tester);
+    expect(find.text('No limits this month yet. Set one below.'), findsOneWidget);
+    expect(find.text('SET BUDGET'), findsNWidgets(6));
+    await tester.tap(find.text('SET BUDGET').first); // Food
+    await settle(tester);
+    expect(find.text('Month: ${DateFormat('MMMM, yyyy').format(next)}'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '500');
+    await tester.tap(find.text('SET'));
+    await settle(tester);
+
+    final saved = await tester.runAsync(() => d.select(d.budgets).get());
+    expect({for (final b in saved!) b.month: b.monthlyLimitMinor}, {monthKey(now): 100000, monthKey(next): 50000});
+    await tester.tap(find.byTooltip('Previous month'));
+    await settle(tester);
+    expect(find.text('Rs 1,000.00'), findsNWidgets(2)); // this month's limit, and the total budget
+    await finish(tester);
+  });
+
   testWidgets('the category dialog refuses a name in use, then saves the new name and icon', (tester) async {
     await show(tester, const CategoriesScreen(), () async => d.addCategory('Rent', 'home'));
 
@@ -116,6 +145,7 @@ void main() {
     await tester.tap(find.text('Edit'));
     await settle(tester);
     expect(find.text('Edit category'), findsOneWidget);
+    expect(find.byType(SegmentedButton<String>), findsNothing); // a category keeps the type it was added with
 
     await tester.enterText(find.byType(TextField), 'food'); // Food exists, and case does not matter
     await tester.tap(find.text('SAVE'));
@@ -137,6 +167,51 @@ void main() {
       ['school'],
     );
     expect(rows.any((c) => c.name == 'Rent'), isFalse);
+    await finish(tester);
+  });
+
+  testWidgets('the add dialog saves the type chosen, expense unless the switch says income', (tester) async {
+    await show(
+      tester,
+      Builder(
+        builder: (context) => TextButton(onPressed: () => showCategoryDialog(context), child: const Text('ADD')),
+      ),
+      () async {},
+    );
+    Future<void> add(String name, {bool income = false}) async {
+      await tester.tap(find.text('ADD'));
+      await settle(tester);
+      expect(find.text('Add category'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), name);
+      if (income) await tester.tap(find.text('INCOME'));
+      await tester.pump();
+      await tester.tap(find.text('SAVE'));
+      await settle(tester);
+    }
+
+    await add('Salary', income: true);
+    await add('Rent');
+    final rows = await tester.runAsync(() => d.select(d.categories).get());
+    expect({for (final c in rows!.skip(8)) c.name: c.type}, {'Salary': 'income', 'Rent': 'expense'});
+    await finish(tester);
+  });
+
+  testWidgets('Categories has an Income section, an Expense section and Transfers apart', (tester) async {
+    await show(tester, const CategoriesScreen(), () async {
+      await d.addCategory('Rent', 'home');
+      await d.addCategory('Salary', 'work', type: 'income');
+    });
+    final ys = [
+      for (final text in [
+        'Income categories', 'Income', 'Salary',
+        'Expense categories', 'Food', 'Other', 'Rent',
+        'Between your wallets', 'Transfers',
+        'Learned merchants',
+      ])
+        tester.getTopLeft(find.text(text)).dy,
+    ];
+    expect(ys, orderedEquals([...ys]..sort()), reason: 'in this order, top to bottom');
+    expect(ys.toSet(), hasLength(ys.length));
     await finish(tester);
   });
 
@@ -260,6 +335,124 @@ void main() {
       }
       await finish(tester);
     });
+
+    group('periods', () {
+      /// Opens the funnel and picks a length.
+      Future<void> length(WidgetTester tester, String label) async {
+        await tester.tap(find.byTooltip('Period'));
+        await settle(tester);
+        await tester.tap(find.text(label));
+        await settle(tester);
+      }
+
+      /// Ten in the morning on [day], so no clock or time zone can move it to another date.
+      DateTime morning(DateTime day) => DateTime(day.year, day.month, day.day, 10);
+
+      testWidgets('3 months adds up the three months ending with this one, and the arrows step back three', (
+        tester,
+      ) async {
+        final three = Period.of(PeriodKind.threeMonths, now);
+        await show(tester, const AnalysisScreen(), () async {
+          await spend('Food', 75000);
+          await spend('Bills', 25000, at: DateTime(now.year, now.month - 2, 10)); // the first of the three months
+          await spend('Shopping', 50000, at: DateTime(now.year, now.month - 3, 10)); // the month before them
+        });
+        expect(find.text('Rs 750.00'), findsOneWidget); // EXPENSE, for the month to begin with
+
+        await length(tester, '3 months');
+        expect(find.text(three.label), findsOneWidget);
+        expect(find.text('Rs 1,000.00'), findsOneWidget);
+        expect(find.text('Shopping'), findsNothing);
+
+        await tester.tap(find.byTooltip('Previous 3 months'));
+        await settle(tester);
+        expect(find.text(three.shift(-1).label), findsOneWidget);
+        expect(find.text('Rs 500.00'), findsOneWidget); // Shopping, now inside, and nothing else
+        await finish(tester);
+      });
+
+      testWidgets('a week is one calendar row from Sunday, with the days it names on the axis', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final week = Period.of(PeriodKind.week, now);
+        await show(tester, const AnalysisScreen(), () async {
+          await spend('Food', 75000, at: morning(week.day(2))); // the Tuesday
+          await spend('Bills', 25000, at: morning(week.shift(-1).day(2))); // the Tuesday before
+        });
+        await length(tester, 'Week');
+        await pick(tester, 'Expense flow');
+        expect(find.text(week.label), findsNWidgets(2)); // the bar, and the calendar's heading
+        expect(tester.widget<Table>(find.byType(Table)).children, hasLength(2)); // Sun…Sat, then the week
+        for (final x in [0, 3, 6]) {
+          expect(find.text(DateFormat('MMM d').format(week.day(x))), findsOneWidget, reason: 'axis label for day $x');
+        }
+        expect(find.bySemanticsLabel('${DateFormat.MMMd().format(week.day(2))}, spent Rs 750.00'), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(r', spent Rs 250\.00$')), findsNothing); // last week's
+        semantics.dispose();
+        await finish(tester);
+      });
+
+      testWidgets('over 3 months the flow names each month and gives what it came to', (tester) async {
+        await show(tester, const AnalysisScreen(), () async {
+          await spend('Food', 75000, at: DateTime(now.year, now.month - 2, 10));
+          await spend('Bills', 25000, at: DateTime(now.year, now.month, 3));
+        });
+        await length(tester, '3 months');
+        await pick(tester, 'Expense flow');
+        for (var i = 0; i < 3; i++) {
+          final month = DateTime(now.year, now.month - i);
+          expect(find.text(DateFormat.MMM().format(month)), findsOneWidget, reason: 'axis label for $month');
+          expect(find.text(DateFormat('MMMM, y').format(month)), findsOneWidget, reason: 'the total for $month');
+        }
+        Finder total(int back, String amount) => find.descendant(
+          of: find.widgetWithText(Row, DateFormat('MMMM, y').format(DateTime(now.year, now.month - back))),
+          matching: find.text(amount),
+        );
+        expect(total(2, '-Rs 750.00'), findsOneWidget);
+        expect(total(1, 'Rs 0.00'), findsOneWidget); // nothing that month: no sign
+        expect(total(0, '-Rs 250.00'), findsOneWidget);
+        await finish(tester);
+      });
+
+      testWidgets('a year names every other month on the axis and totals all twelve', (tester) async {
+        await show(tester, const AnalysisScreen(), () async => spend('Food', 75000));
+        await length(tester, 'Year');
+        await pick(tester, 'Expense flow');
+        expect(find.text('${now.year}'), findsNWidgets(2)); // the bar, and the list's heading
+        for (var m = 1; m <= 12; m++) {
+          final month = DateTime(now.year, m);
+          expect(find.text(DateFormat('MMMM, y').format(month)), findsOneWidget, reason: 'the total for $month');
+          expect(find.text(DateFormat.MMM().format(month)), m.isOdd ? findsOneWidget : findsNothing, reason: 'axis $m');
+        }
+        final thisMonth = find.widgetWithText(Row, DateFormat('MMMM, y').format(now)); // where Food was spent
+        expect(find.descendant(of: thisMonth, matching: find.text('-Rs 750.00')), findsOneWidget);
+        await finish(tester);
+      });
+
+      testWidgets('Last 6 months ends with the last month of the period', (tester) async {
+        await show(tester, const AnalysisScreen(), () async => spend('Food', 100000));
+        await length(tester, 'Year');
+        await pick(tester, 'Last 6 months');
+        for (var m = 1; m <= 12; m++) {
+          expect(
+            find.text(DateFormat.MMM().format(DateTime(now.year, m))),
+            m >= 7 ? findsOneWidget : findsNothing,
+            reason: 'month $m',
+          );
+        }
+        await finish(tester);
+      });
+
+      testWidgets('an empty period says so in its own words', (tester) async {
+        final week = Period.of(PeriodKind.week, now);
+        await show(tester, const AnalysisScreen(), () async {});
+        expect(find.text('No spending in ${DateFormat.MMMM().format(now)}.'), findsOneWidget);
+        await length(tester, 'Week');
+        expect(find.text('No spending in ${week.label}.'), findsOneWidget);
+        await pick(tester, 'Income flow');
+        expect(find.text('No income in ${week.label}.'), findsOneWidget);
+        await finish(tester);
+      });
+    });
   });
 
   group('the add form', () {
@@ -347,6 +540,77 @@ void main() {
       expect(enabled(tester), [false, false, true]);
       expect(tester.getCenter(find.text('Cash')).dx, lessThan(tester.getCenter(find.text('NayaPay')).dx)); // From, To
       expect(find.text('500'), findsOneWidget);
+      await finish(tester);
+    });
+
+    /// The Category button is the second outlined button on the form (Account is the first, then the keypad's).
+    String? chosen(WidgetTester tester) => tester
+        .widget<Text>(find.descendant(of: find.byType(OutlinedButton).at(1), matching: find.byType(Text)))
+        .data;
+
+    /// Opens the category sheet, reads the names on it, and closes it again by tapping outside.
+    Future<List<String?>> offered(WidgetTester tester) async {
+      await tester.tap(find.byType(OutlinedButton).at(1));
+      await settle(tester);
+      final names = [for (final t in tester.widgetList<ListTile>(find.byType(ListTile))) (t.title! as Text).data];
+      await tester.tapAt(const Offset(10, 10));
+      await settle(tester);
+      return names;
+    }
+
+    testWidgets('the category picker offers the ones for the type, and the category follows a change of type', (
+      tester,
+    ) async {
+      await show(tester, opener(() => const EditScreen()), () async {
+        await d.addCategory('Rent', 'home');
+        await d.addCategory('Salary', 'work', type: 'income');
+      });
+      await tester.tap(find.text('OPEN'));
+      await settle(tester);
+      Future<void> type(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pump();
+      }
+
+      expect(chosen(tester), 'Other');
+      expect(await offered(tester), ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Transfers', 'Other', 'Rent']);
+
+      await type('INCOME');
+      expect(chosen(tester), 'Income');
+      expect(await offered(tester), ['Transfers', 'Income', 'Salary']);
+
+      await tester.tap(find.byType(OutlinedButton).at(1)); // pick Salary
+      await settle(tester);
+      await tester.tap(find.text('Salary'));
+      await settle(tester);
+      expect(chosen(tester), 'Salary');
+      await type('EXPENSE'); // an income category doesn't suit an expense
+      expect(chosen(tester), 'Other');
+
+      await tester.tap(find.byType(OutlinedButton).at(1)); // Transfers suits both, so it stays
+      await settle(tester);
+      await tester.tap(find.text('Transfers'));
+      await settle(tester);
+      await type('INCOME');
+      expect(chosen(tester), 'Transfers');
+      await finish(tester);
+    });
+
+    testWidgets('an old row keeps a category that doesn\'t suit it, and the picker still lists it', (tester) async {
+      late TxRow row;
+      await show(tester, opener(() => EditScreen(row: row)), () async {
+        await spend('Other', 5000, credit: true); // money in, filed under an expense category
+        row = (await d.watchTx().first).single;
+      });
+      await tester.tap(find.text('OPEN'));
+      await settle(tester);
+      expect(chosen(tester), 'Other');
+      expect(await offered(tester), ['Transfers', 'Income', 'Other']);
+
+      await tester.tap(find.text('SAVE'));
+      await settle(tester);
+      final saved = (await tester.runAsync(() => d.select(d.transactions).get()))!.single;
+      expect((saved.direction, saved.categoryId), ('credit', cat['Other']));
       await finish(tester);
     });
   });

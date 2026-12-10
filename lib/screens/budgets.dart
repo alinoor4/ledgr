@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../db.dart';
 import '../money.dart';
 import '../theme/app_colors.dart';
 import '../widgets.dart';
 
-/// One monthly limit per category, the same every month: the month bar changes only what was spent.
-/// A card goes amber at 80% of its limit and coral at 100%.
+/// A limit per expense category for each month (as MyMoney keeps them): the month bar picks the month whose limits and
+/// spending are shown, and a month starts with no limits. A card goes amber at 80% of its limit and coral at 100%.
 class BudgetsScreen extends StatefulWidget {
   const BudgetsScreen({super.key});
 
@@ -64,13 +65,13 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
                       children: [
                         const SectionTitle('Budgeted categories'),
                         if (budgeted.isEmpty)
-                          const Padding(
+                          Padding(
                             padding: EdgeInsets.symmetric(vertical: 16),
-                            child: Text('No limits yet. Set one below.', style: mutedStyle),
+                            child: Text('No limits this month yet. Set one below.', style: mutedStyle),
                           ),
-                        for (final r in budgeted) _BudgetCard(r.category, r.limit!, r.spent),
-                        if (unbudgeted.isNotEmpty) const SectionTitle('Not budgeted'),
-                        for (final r in unbudgeted) _UnbudgetedRow(r.category, r.spent),
+                        for (final r in budgeted) _BudgetCard(r.category, r.limit!, r.spent, _month),
+                        if (unbudgeted.isNotEmpty) const SectionTitle('Not budgeted this month'),
+                        for (final r in unbudgeted) _UnbudgetedRow(r.category, r.spent, _month),
                       ],
                     ),
                   ),
@@ -85,10 +86,11 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
 }
 
 class _BudgetCard extends StatelessWidget {
-  const _BudgetCard(this.category, this.limit, this.spent);
+  const _BudgetCard(this.category, this.limit, this.spent, this.month);
   final Category category;
   final int limit;
   final int spent;
+  final DateTime month; // the month the limit is for
 
   @override
   Widget build(BuildContext context) {
@@ -123,8 +125,9 @@ class _BudgetCard extends StatelessWidget {
                 PopupMenuButton<String>(
                   icon: const Icon(Icons.more_horiz),
                   tooltip: 'More',
-                  onSelected: (what) =>
-                      what == 'change' ? _askLimit(context, category, limit) : db.clearBudget(category.id),
+                  onSelected: (what) => what == 'change'
+                      ? _askLimit(context, category, month, limit)
+                      : db.clearBudget(category.id, month),
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'change', child: Text('Change limit')),
                     PopupMenuItem(value: 'remove', child: Text('Remove budget')),
@@ -144,7 +147,7 @@ class _BudgetCard extends StatelessWidget {
               backgroundColor: AppColors.background,
             ),
             if (over)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 6),
                 child: Text('Limit exceeded', style: TextStyle(color: AppColors.expense, fontSize: 13)),
               ),
@@ -156,9 +159,10 @@ class _BudgetCard extends StatelessWidget {
 }
 
 class _UnbudgetedRow extends StatelessWidget {
-  const _UnbudgetedRow(this.category, this.spent);
+  const _UnbudgetedRow(this.category, this.spent, this.month);
   final Category category;
   final int spent;
+  final DateTime month;
 
   @override
   Widget build(BuildContext context) => ListTile(
@@ -166,19 +170,23 @@ class _UnbudgetedRow extends StatelessWidget {
     leading: CategoryDisc(category),
     title: Text(category.name),
     subtitle: spent > 0 ? Text('Spent ${formatMinor(spent)}', style: mutedStyle) : null,
-    trailing: OutlinedButton(onPressed: () => _askLimit(context, category, null), child: const Text('SET BUDGET')),
+    trailing: OutlinedButton(
+      onPressed: () => _askLimit(context, category, month, null),
+      child: const Text('SET BUDGET'),
+    ),
   );
 }
 
-/// Asks for [category]'s monthly limit, prefilled with [current] when there is one, and saves it.
-Future<void> _askLimit(BuildContext context, Category category, int? current) async {
-  final minor = await showDialog<int>(context: context, builder: (_) => _LimitDialog(category, current));
-  if (minor != null) await db.setBudget(category.id, minor);
+/// Asks for [category]'s limit for [month], prefilled with [current] when there is one, and saves it.
+Future<void> _askLimit(BuildContext context, Category category, DateTime month, int? current) async {
+  final minor = await showDialog<int>(context: context, builder: (_) => _LimitDialog(category, month, current));
+  if (minor != null) await db.setBudget(category.id, month, minor);
 }
 
 class _LimitDialog extends StatefulWidget {
-  const _LimitDialog(this.category, this.current);
+  const _LimitDialog(this.category, this.month, this.current);
   final Category category;
+  final DateTime month;
   final int? current;
 
   @override
@@ -206,13 +214,21 @@ class _LimitDialogState extends State<_LimitDialog> {
     ),
     content: Form(
       key: _form,
-      child: TextFormField(
-        controller: _limit,
-        autofocus: true,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
-        decoration: const InputDecoration(labelText: 'Limit per month', prefixText: 'Rs '),
-        validator: checkAmount,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextFormField(
+            controller: _limit,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+            decoration: const InputDecoration(labelText: 'Limit', prefixText: 'Rs '),
+            validator: checkAmount,
+          ),
+          const SizedBox(height: 12),
+          Text('Month: ${DateFormat('MMMM, yyyy').format(widget.month)}', style: mutedStyle),
+        ],
       ),
     ),
     actions: [

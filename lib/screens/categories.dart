@@ -7,11 +7,18 @@ import '../theme/app_colors.dart';
 import '../theme/category_icons.dart';
 import '../widgets.dart';
 
-/// Every category with this month's totals, under the wallets banner; then the merchants LEDGR
-/// learned from "Always use this category", where that choice can be undone. The built-in eight can't
-/// be changed: the categoriser and the add form find Other, Income and the rest by name.
+/// Every category with this month's totals, in MyMoney's sections (Income, then Expense; Transfers, which serves both,
+/// last), under the wallets banner; then the merchants LEDGR learned from "Always use this category", where that choice
+/// can be undone. The built-in eight can't be changed: the categoriser and the add form find Other, Income and the
+/// rest by name.
 class CategoriesScreen extends StatelessWidget {
   const CategoriesScreen({super.key});
+
+  static const _sections = [
+    ('Income categories', 'income'),
+    ('Expense categories', 'expense'),
+    ('Between your wallets', 'both'),
+  ];
 
   @override
   Widget build(BuildContext context) => Column(
@@ -27,12 +34,16 @@ class CategoriesScreen extends StatelessWidget {
             physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), // room for the + button over the last row
             children: [
-              for (final t in list) _CategoryTile(t.category, t.spent, t.received),
+              for (final (title, type) in _sections) ...[
+                if (list.any((t) => t.category.type == type)) SectionTitle(title),
+                for (final t in list)
+                  if (t.category.type == type) _CategoryTile(t.category, t.spent, t.received),
+              ],
               const SectionTitle('Learned merchants'),
               Live(
                 () => db.watchLearned(),
                 (context, learned) => learned.isEmpty
-                    ? const Padding(
+                    ? Padding(
                         padding: EdgeInsets.symmetric(vertical: 12),
                         child: Text(
                           'None yet. Change a transaction\'s category and tick "Always use this category" to teach LEDGR a merchant.',
@@ -66,7 +77,7 @@ class _CategoryTile extends StatelessWidget {
       child: ListTile(
         leading: CategoryDisc(category),
         title: Text(category.name),
-        subtitle: builtIn ? const Text('Built in', style: mutedStyle) : null,
+        subtitle: builtIn ? Text('Built in', style: mutedStyle) : null,
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -74,8 +85,8 @@ class _CategoryTile extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (spent > 0) Text('-${formatMinor(spent)}', style: const TextStyle(color: AppColors.expense)),
-                if (received > 0) Text('+${formatMinor(received)}', style: const TextStyle(color: AppColors.income)),
+                if (spent > 0) Text('-${formatMinor(spent)}', style: TextStyle(color: AppColors.expense)),
+                if (received > 0) Text('+${formatMinor(received)}', style: TextStyle(color: AppColors.income)),
               ],
             ),
             // The built-in ones have no menu; the space keeps their amounts in line with the others.
@@ -122,7 +133,9 @@ Future<void> _confirmDelete(BuildContext context, Category category) async {
     context: context,
     builder: (context) => AlertDialog(
       title: Text('Delete "${category.name}"?'),
-      content: const Text('Its transactions and learned merchants move to Other, and its budget is removed.'),
+      content: const Text(
+        'Money out moves to Other and money in to Income, its learned merchants move with it, and its budgets are removed.',
+      ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
         TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('DELETE')),
@@ -147,6 +160,7 @@ class _CategoryDialog extends StatefulWidget {
 class _CategoryDialogState extends State<_CategoryDialog> {
   late final _name = TextEditingController(text: widget.category?.name ?? '');
   late String _icon = widget.category?.icon ?? 'category';
+  var _type = 'expense'; // chosen when adding; an existing category keeps its type
   String? _error;
 
   @override
@@ -164,7 +178,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
       setState(() => _error = name.isEmpty ? 'Enter a name' : '"$name" is already a category');
       return;
     }
-    await (id == null ? db.addCategory(name, _icon) : db.editCategory(id, name, _icon));
+    await (id == null ? db.addCategory(name, _icon, type: _type) : db.editCategory(id, name, _icon));
     if (mounted) Navigator.pop(context);
   }
 
@@ -176,6 +190,19 @@ class _CategoryDialogState extends State<_CategoryDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (widget.category == null) ...[
+          Text('Type', style: mutedStyle),
+          const SizedBox(height: 4),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'income', label: Text('INCOME')),
+              ButtonSegment(value: 'expense', label: Text('EXPENSE')),
+            ],
+            selected: {_type},
+            onSelectionChanged: (s) => setState(() => _type = s.first),
+          ),
+          const SizedBox(height: 16),
+        ],
         TextField(
           controller: _name,
           autofocus: true,
@@ -185,7 +212,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
           onChanged: (_) => setState(() => _error = null),
         ),
         const SizedBox(height: 16),
-        const Text('Icon', style: mutedStyle),
+        Text('Icon', style: mutedStyle),
         Wrap(
           children: [
             for (final key in categoryStyles.keys)
@@ -198,7 +225,10 @@ class _CategoryDialogState extends State<_CategoryDialog> {
                   ),
                 ),
                 // The disc wants a Category and reads only its icon key.
-                icon: CategoryDisc(Category(id: 0, name: key, icon: key, excludeFromTotals: false), size: 32),
+                icon: CategoryDisc(
+                  Category(id: 0, name: key, icon: key, excludeFromTotals: false, type: 'expense'),
+                  size: 32,
+                ),
               ),
           ],
         ),

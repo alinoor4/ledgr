@@ -10,8 +10,9 @@ import 'db.dart';
 import 'money.dart';
 import 'widgets.dart';
 
-// The two things that leave the phone, and only when the user sends them: the ledger as a CSV, and a
-// message's layout with its digits masked. Both go through the share sheet, so LEDGR needs no INTERNET.
+// With the encrypted backup (backup.dart), what leaves the phone, and only when the user sends it: the ledger
+// as a CSV, and a message's layout with its digits masked. All go through the share sheet, so LEDGR needs no
+// INTERNET.
 
 /// One CSV field: quoted when it holds a comma, a quote or a line break (quotes doubled). A leading
 /// = + - @ gets a ' in front, or a spreadsheet would run the field as a formula: a counterparty is
@@ -106,7 +107,7 @@ Future<void> shareLayout(BuildContext context, String body) async {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Every digit is replaced by N, so no amount, balance or number is in it. Names and other '
             'words are. This is exactly what you would send, to an app you pick next:',
             style: mutedStyle,

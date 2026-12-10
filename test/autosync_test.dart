@@ -1,5 +1,5 @@
 // LEDGR syncs by itself: when it opens, when it comes back, and when the notification listener queues a payment.
-// It does so only with SMS access already allowed, never asks for anything, and speaks only when it found something.
+// It never asks for anything (SMS is read only with access already allowed) and speaks only when it found something.
 // Both channels are faked: the Kotlin side ('ledgr/native') and permission_handler's.
 import 'dart:async';
 
@@ -84,7 +84,7 @@ void main() {
           .into(d.settings)
           .insert(SettingsCompanion(key: const Value('smsCursor'), value: const Value('1700000000000')));
     });
-    await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: const Home()));
+    await tester.pumpWidget(MaterialApp(theme: AppTheme.theme, home: const Home()));
     await settle(tester);
   }
 
@@ -117,14 +117,15 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('without SMS access it asks for nothing and reads nothing', (tester) async {
+  testWidgets('without SMS access it asks for nothing and reads no SMS, but imports the notifications', (tester) async {
     smsAllowed = false;
     queue = [_payment];
     await open(tester);
     expect(permissionCalls, ['checkPermissionStatus']);
-    expect(calls, isNot(contains('readSms')));
+    expect(calls, isNot(anyOf(contains('readSms'), contains('newSenders'))));
+    expect(calls, containsAll(['readNotifs', 'ackNotifs'])); // notification access is its own switch
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('1 to review'), findsOneWidget);
     await close(tester);
   });
 

@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'app_colors.dart';
-
 /// How each seeded category looks, keyed by the text stored in `categories.icon`. A const map,
 /// because an IconData built from a stored number breaks the release build's icon tree-shaking.
 /// Flat disc, one glyph (Assignment 2's style, not MyMoney's badges).
@@ -12,7 +10,7 @@ const categoryStyles = <String, ({IconData icon, Color color})>{
   'shopping_bag': (icon: Icons.shopping_bag, color: Color(0xFFFFB74D)),
   'smartphone': (icon: Icons.smartphone, color: Color(0xFF64B5F6)),
   'swap_horiz': (icon: Icons.swap_horiz, color: Color(0xFF4DB6AC)),
-  'work': (icon: Icons.work, color: AppColors.income),
+  'work': (icon: Icons.work, color: Color(0xFF7BC47F)),
   'category': (icon: Icons.category, color: Color(0xFF9E9E9E)),
   // More for the categories a user adds. The picker offers all of them.
   'home': (icon: Icons.home, color: Color(0xFFA1887F)),

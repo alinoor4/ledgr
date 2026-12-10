@@ -40,16 +40,17 @@ class AboutScreen extends StatelessWidget {
         _para('It does not read your screen, contacts, calls, photos or email.'),
         const SectionTitle('Where it goes'),
         _para(
-          'The ledger is encrypted with a key that stays in this phone\'s Keystore. It is not backed up, '
-          'and LEDGR has no internet permission, so it cannot send anything.',
+          'The ledger is encrypted with a key that stays in this phone\'s Keystore. Android\'s own backup '
+          'leaves it out, and LEDGR has no internet permission, so it cannot send anything.',
         ),
         _para(
           'A wallet notification waits as plain text in LEDGR\'s private storage until the next '
           'sync, then moves into the encrypted ledger.',
         ),
         _para(
-          'Two things leave the phone, and only when you send them from the share sheet: an export of your '
-          'ledger (a CSV, which is not encrypted) and a message\'s layout with its digits hidden.',
+          'Three things leave the phone, and only when you send them from the share sheet: a backup of your '
+          'ledger (encrypted with a passphrase you choose), an export of it (a CSV, which is not encrypted) and '
+          'a message\'s layout with its digits hidden.',
         ),
         const SizedBox(height: 24),
         OutlinedButton(

@@ -3,7 +3,8 @@ import 'package:intl/intl.dart';
 
 import 'db.dart';
 import 'money.dart';
-import 'screens/edit.dart';
+import 'period.dart';
+import 'screens/detail.dart';
 import 'theme/app_colors.dart';
 import 'theme/category_icons.dart';
 
@@ -30,7 +31,7 @@ class _LiveState<T> extends State<Live<T>> {
         return Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text('${snap.error}', textAlign: TextAlign.center, style: const TextStyle(color: AppColors.expense)),
+            child: Text('${snap.error}', textAlign: TextAlign.center, style: TextStyle(color: AppColors.expense)),
           ),
         );
       }
@@ -53,7 +54,7 @@ String whenLabel(DateTime t) {
   return DateFormat('MMM d').format(t);
 }
 
-const mutedStyle = TextStyle(color: AppColors.muted, fontSize: 13);
+TextStyle get mutedStyle => TextStyle(color: AppColors.muted, fontSize: 13);
 
 class EmptyState extends StatelessWidget {
   const EmptyState(this.icon, this.text, {super.key});
@@ -69,7 +70,7 @@ class EmptyState extends StatelessWidget {
         children: [
           Icon(icon, size: 48, color: AppColors.muted),
           const SizedBox(height: 12),
-          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted, height: 1.4)),
+          Text(text, textAlign: TextAlign.center, style: TextStyle(color: AppColors.muted, height: 1.4)),
         ],
       ),
     ),
@@ -94,7 +95,7 @@ class SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 20, bottom: 4),
     child: Container(
-      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.border))),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.border))),
       child: Row(
         children: [
           Expanded(child: Text(text, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontSize: 18))),
@@ -105,8 +106,7 @@ class SectionTitle extends StatelessWidget {
   );
 }
 
-/// `‹  December, 2026  ›`. The screen keeps the month and rebuilds on [onChanged]; Records uses it
-/// now, Budgets and Analysis next.
+/// `‹  December, 2026  ›`. The screen keeps the month and rebuilds on [onChanged]; Records and Budgets use it.
 class MonthBar extends StatelessWidget {
   const MonthBar(this.month, this.onChanged, {super.key});
   final DateTime month; // any day in it
@@ -149,34 +149,110 @@ class MonthHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (from, to) = monthRange(month);
-    return Container(
-      width: double.infinity,
-      color: AppColors.appBar,
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(
+    return _Head(MonthBar(month, onChanged), from, to);
+  }
+}
+
+/// `‹  Nov '20 – Jan '21  ›` and a funnel that picks the length (week, month, 3 months, 6 months, year): Analysis's
+/// version of the month bar.
+class PeriodBar extends StatelessWidget {
+  const PeriodBar(this.period, this.onChanged, {super.key});
+  final Period period;
+  final ValueChanged<Period> onChanged;
+
+  Future<void> _choose(BuildContext context) async {
+    final kind = await showDialog<PeriodKind>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Period'),
         children: [
-          MonthBar(month, onChanged),
-          Live(
-            key: ValueKey(month), // Live opens its stream once, so a new month needs a new Live
-            () => db.watchTotals(from, to),
-            (context, t) => Row(
-              children: [
-                Expanded(child: Figure('EXPENSE', t.expense, AppColors.expense)),
-                Expanded(child: Figure('INCOME', t.income, AppColors.income)),
-                Expanded(
-                  child: Figure(
-                    'TOTAL',
-                    t.income - t.expense,
-                    t.income < t.expense ? AppColors.expense : AppColors.income,
-                  ),
-                ),
-              ],
+          for (final k in PeriodKind.values)
+            ListTile(
+              title: Text(k.label),
+              trailing: k == period.kind ? Icon(Icons.check, color: AppColors.accent) : null,
+              onTap: () => Navigator.pop(context, k),
             ),
-          ),
         ],
       ),
     );
+    if (kind != null && kind != period.kind) onChanged(period.asKind(kind));
   }
+
+  @override
+  Widget build(BuildContext context) {
+    final length = period.kind.label.toLowerCase();
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const SizedBox(width: 48), // as wide as the funnel, so the label stays in the middle
+        IconButton(
+          onPressed: () => onChanged(period.shift(-1)),
+          icon: const Icon(Icons.chevron_left),
+          tooltip: 'Previous $length',
+        ),
+        SizedBox(
+          width: 168,
+          child: FittedBox(
+            fit: BoxFit.scaleDown, // a long label shrinks, whatever the phone's text size
+            child: Text(period.label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          ),
+        ),
+        IconButton(
+          onPressed: () => onChanged(period.shift(1)),
+          icon: const Icon(Icons.chevron_right),
+          tooltip: 'Next $length',
+        ),
+        IconButton(onPressed: () => _choose(context), icon: const Icon(Icons.filter_list), tooltip: 'Period'),
+      ],
+    );
+  }
+}
+
+/// [PeriodBar] with the period's figures under it, as [MonthHeader] has the month's.
+class PeriodHeader extends StatelessWidget {
+  const PeriodHeader(this.period, this.onChanged, {super.key});
+  final Period period;
+  final ValueChanged<Period> onChanged;
+
+  @override
+  Widget build(BuildContext context) => _Head(PeriodBar(period, onChanged), period.start, period.end);
+}
+
+/// [bar] over EXPENSE · INCOME · TOTAL from [from] up to [to], in the app bar's colour.
+class _Head extends StatelessWidget {
+  const _Head(this.bar, this.from, this.to);
+  final Widget bar;
+  final DateTime from;
+  final DateTime to;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    color: AppColors.appBar,
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Column(
+      children: [
+        bar,
+        Live(
+          key: ValueKey((from, to)), // Live opens its stream once, so a new stretch needs a new Live
+          () => db.watchTotals(from, to),
+          (context, t) => Row(
+            children: [
+              Expanded(child: Figure('EXPENSE', t.expense, AppColors.expense)),
+              Expanded(child: Figure('INCOME', t.income, AppColors.income)),
+              Expanded(
+                child: Figure(
+                  'TOTAL',
+                  t.income - t.expense,
+                  t.income < t.expense ? AppColors.expense : AppColors.income,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// A small label over an amount: one column of a summary strip.
@@ -253,7 +329,7 @@ class CategoryDisc extends StatelessWidget {
 }
 
 RoundedRectangleBorder cardShape() =>
-    RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: AppColors.border));
+    RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: AppColors.border));
 
 /// One transaction as a flat card: category disc, title, "category · wallet · when", signed amount. With [other], a
 /// transfer's two legs as one card: "From → To", "Transfers · when" and the amount moved, unsigned.
@@ -286,7 +362,7 @@ class TransactionTile extends StatelessWidget {
       color: AppColors.card,
       shape: cardShape(),
       child: ListTile(
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => EditScreen(row: row))),
+        onTap: () => showRecord(context, row, other),
         leading: CategoryDisc(row.category),
         title: Text(
           title,

@@ -42,6 +42,14 @@ String plainMinor(int minor) =>
     minor % 100 == 0 ? '${minor ~/ 100}' : '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}';
 
 final _fmt = NumberFormat('#,##0.00');
+final _whole = NumberFormat('#,##0');
 
-/// 125050 → "Rs 1,250.50". The double is for display only; money is never stored as one.
-String formatMinor(int minor) => '${minor < 0 ? '-' : ''}Rs ${_fmt.format(minor.abs() / 100)}';
+/// Preferences' "Show decimals". LedgrApp sets it and redraws everything; amounts are only displayed this way (the
+/// form and the CSV keep the paisa).
+var showDecimals = true;
+
+/// 125050 → "Rs 1,250.50", or "Rs 1,251" without decimals. The double is for display only; money is never stored as one.
+String formatMinor(int minor) {
+  final text = (showDecimals ? _fmt : _whole).format(minor.abs() / 100);
+  return '${minor < 0 && text != '0' ? '-' : ''}Rs $text'; // a balance of -40 paisa isn't "-Rs 0"
+}

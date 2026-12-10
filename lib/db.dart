@@ -26,6 +26,10 @@ class Categories extends Table {
   TextColumn get name => text()();
   TextColumn get icon => text()(); // a key of categoryStyles, not an icon code point
   BoolColumn get excludeFromTotals => boolean().withDefault(const Constant(false))();
+
+  /// 'expense' | 'income' | 'both' (schema v3): which payments the add form offers it for, and which section of
+  /// Categories it sits in. Only Transfers is 'both'. A transaction keeps its category whatever the type says.
+  TextColumn get type => text().withDefault(const Constant('expense'))();
 }
 
 @DataClassName('Tx')
@@ -70,12 +74,14 @@ class MerchantCategories extends Table {
   Set<Column> get primaryKey => {merchant};
 }
 
+/// A category's limit for one month (schema v3; before it one limit held for every month).
 class Budgets extends Table {
   IntColumn get categoryId => integer().references(Categories, #id)();
+  TextColumn get month => text()(); // monthKey: "2026-12", so a change of time zone can't lose it
   IntColumn get monthlyLimitMinor => integer()();
 
   @override
-  Set<Column> get primaryKey => {categoryId};
+  Set<Column> get primaryKey => {categoryId, month};
 }
 
 class Settings extends Table {
@@ -86,7 +92,14 @@ class Settings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
-const _lockKey = 'lockOn'; // '1' or '0'; the SMS cursor's key is in sync.dart
+// Preferences, '1' or '0'; a missing row is the default (the SMS cursor's key is in sync.dart).
+const _lockKey = 'lockOn';
+const _decimalsKey = 'decimals';
+const _reminderKey = 'reminder';
+const _themeKey = 'theme'; // 'light' or 'system'; missing: dark
+
+/// The settings LedgrApp applies to the whole app.
+typedef Prefs = ({bool decimals, bool reminder, String theme});
 
 /// The user's answer to the first-time sender prompt (M2). A null walletId means Ignore.
 class Senders extends Table {
@@ -105,21 +118,29 @@ class TxRow {
   final Wallet wallet;
 }
 
-// name, icon key, excludeFromTotals
+// name, icon key, excludeFromTotals, type
 const _seedCategories = [
-  ('Food', 'restaurant', false),
-  ('Transport', 'directions_car', false),
-  ('Bills', 'receipt_long', false),
-  ('Shopping', 'shopping_bag', false),
-  ('Mobile', 'smartphone', false),
-  ('Transfers', 'swap_horiz', true),
-  ('Income', 'work', false),
-  ('Other', 'category', false),
+  ('Food', 'restaurant', false, 'expense'),
+  ('Transport', 'directions_car', false, 'expense'),
+  ('Bills', 'receipt_long', false, 'expense'),
+  ('Shopping', 'shopping_bag', false, 'expense'),
+  ('Mobile', 'smartphone', false, 'expense'),
+  ('Transfers', 'swap_horiz', true, 'both'),
+  ('Income', 'work', false, 'income'),
+  ('Other', 'category', false, 'expense'),
 ];
 
 /// One of the eight seeded categories. The categoriser and the add form find Other, Income and the
 /// rest by name, so these are never renamed or deleted; the user's own categories are free to be.
 bool isSeededCategory(Category c) => _seedCategories.any((s) => s.$1 == c.name);
+
+/// Whether the add form offers [c] for a payment in [direction] ('debit' or 'credit'). Only the offer: a category the
+/// categoriser or the user already chose stays on its transaction, whatever its type.
+bool fitsDirection(Category c, String direction) =>
+    c.type == 'both' || c.type == (direction == 'credit' ? 'income' : 'expense');
+
+/// The key a month's budgets are stored under: "2026-12".
+String monthKey(DateTime month) => '${month.year.toString().padLeft(4, '0')}-${month.month.toString().padLeft(2, '0')}';
 
 /// `wallets.provider` of a wallet the user adds themselves. No parser provider has this key.
 const manualProvider = 'manual';
@@ -139,27 +160,79 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? LazyDatabase(_open));
 
   // The ledger on the phone is real, so every change from here on is a migration, never a reinstall (plan M6).
-  // 2: wallets.icon.
+  // 2: wallets.icon. 3: categories.type, and budgets per month (budgets.month).
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
-      await batch((b) {
-        b.insertAll(categories, [
-          for (final (name, icon, excluded) in _seedCategories)
-            CategoriesCompanion.insert(name: name, icon: icon, excludeFromTotals: Value(excluded)),
-        ]);
-        b.insert(wallets, WalletsCompanion.insert(name: 'Cash', provider: const Value('cash')));
-      });
+      await _seed();
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) await m.addColumn(wallets, wallets.icon);
+      if (from < 3) {
+        await m.addColumn(categories, categories.type); // every row starts as 'expense'
+        for (final (name, _, _, type) in _seedCategories) {
+          await customStatement('UPDATE categories SET type = ? WHERE name = ?', [type, name]);
+        }
+        // A category of the user's own that only ever took money in is an income one.
+        await customStatement(
+          '''UPDATE categories SET type = 'income'
+             WHERE name NOT IN (${_seedCategories.map((_) => '?').join(', ')})
+               AND EXISTS (SELECT 1 FROM transactions t WHERE t.category_id = categories.id)
+               AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.category_id = categories.id AND t.direction = 'debit')''',
+          [for (final s in _seedCategories) s.$1],
+        );
+        // One limit held for every month; it becomes this month's, and the other months start with none.
+        await m.alterTable(
+          TableMigration(
+            budgets,
+            newColumns: [budgets.month],
+            columnTransformer: {budgets.month: Constant<String>(monthKey(DateTime.now()))},
+          ),
+        );
+      }
     },
     beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
   );
+
+  /// What a new ledger starts with: the eight categories and the Cash wallet.
+  Future<void> _seed() => batch((b) {
+    b.insertAll(categories, [
+      for (final (name, icon, excluded, type) in _seedCategories)
+        CategoriesCompanion.insert(name: name, icon: icon, excludeFromTotals: Value(excluded), type: Value(type)),
+    ]);
+    b.insert(wallets, WalletsCompanion.insert(name: 'Cash', provider: const Value('cash')));
+  });
+
+  /// Empties every table, ids and all. Only inside a transaction: the foreign keys are then checked at its end, so
+  /// the order of the deletes (and of whatever refills the tables) doesn't matter.
+  Future<void> clearRows() async {
+    await customStatement('PRAGMA defer_foreign_keys = ON');
+    for (final t in allTables) {
+      await customStatement('DELETE FROM ${t.actualTableName}');
+    }
+    await customStatement('DELETE FROM sqlite_sequence');
+  }
+
+  /// Delete & Reset: every row of every table goes, and the ledger is seeded again exactly as a new install's is
+  /// (ids restart at 1), in one transaction. The VACUUM then rewrites the file, so deleted rows don't linger in its
+  /// free pages. The caller stops syncs first (withoutSync) and empties the notification queue.
+  Future<void> resetAll() async {
+    await transaction(() async {
+      await clearRows();
+      await _seed();
+    });
+    markTablesUpdated(allTables); // a plain statement doesn't tell the streams that watch these tables
+    // The rows are gone by now. Rewriting the file is housekeeping, and a nearly full phone failing at it must not
+    // turn a finished reset into a failed one.
+    try {
+      await customStatement('VACUUM');
+      await customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get(); // and the write-ahead log, if there is one
+    } catch (_) {}
+  }
 
   // Every stream below re-fires when a table it reads changes. For customSelect that only works
   // because readsFrom names the tables, so keep it in step with the SQL.
@@ -255,18 +328,18 @@ class AppDatabase extends _$AppDatabase {
         }
       });
 
-  /// The categories a limit makes sense for (not Transfers, not Income), each with its monthly limit (null
-  /// if it has none) and what went out of it in [from, to).
+  /// The expense categories (a limit makes no sense for Income or Transfers), each with its limit for the month
+  /// [from, to) starts (null if it has none) and what went out of it in [from, to).
   Stream<List<({Category category, int? limit, int spent})>> watchBudgetRows(DateTime from, DateTime to) =>
       customSelect(
         '''SELECT c.*, b.monthly_limit_minor AS lim,
              COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount_minor END), 0) AS spent
            FROM categories c
-           LEFT JOIN budgets b ON b.category_id = c.id
+           LEFT JOIN budgets b ON b.category_id = c.id AND b.month = ?
            LEFT JOIN transactions t ON t.category_id = c.id AND t.occurred_at >= ? AND t.occurred_at < ?
-           WHERE c.exclude_from_totals = 0 AND c.name <> 'Income'
+           WHERE c.type = 'expense'
            GROUP BY c.id ORDER BY c.id''',
-        variables: [Variable.withDateTime(from), Variable.withDateTime(to)],
+        variables: [Variable.withString(monthKey(from)), Variable.withDateTime(from), Variable.withDateTime(to)],
         readsFrom: {categories, budgets, transactions},
       ).watch().map(
         (rows) => [
@@ -281,15 +354,31 @@ class AppDatabase extends _$AppDatabase {
   Stream<bool> watchLockOn() =>
       (select(settings)..where((s) => s.key.equals(_lockKey))).watchSingleOrNull().map((s) => s?.value == '1');
 
-  Future<void> setLockOn(bool on) =>
-      into(settings).insertOnConflictUpdate(SettingsCompanion.insert(key: _lockKey, value: on ? '1' : '0'));
+  Future<void> setLockOn(bool on) => _set(_lockKey, on ? '1' : '0');
 
-  /// Sets the monthly limit of a category, or replaces it.
-  Future<void> setBudget(int categoryId, int limitMinor) => into(
-    budgets,
-  ).insertOnConflictUpdate(BudgetsCompanion.insert(categoryId: Value(categoryId), monthlyLimitMinor: limitMinor));
+  /// Decimals are shown, the reminder is off and the theme is dark until the user says otherwise. distinct(): every
+  /// sync writes the SMS cursor to the same table, and only a change here counts.
+  Stream<Prefs> watchPrefs() => select(settings).watch().map((rows) {
+    final v = {for (final r in rows) r.key: r.value};
+    return (decimals: v[_decimalsKey] != '0', reminder: v[_reminderKey] == '1', theme: v[_themeKey] ?? 'dark');
+  }).distinct();
 
-  Future<void> clearBudget(int categoryId) => (delete(budgets)..where((b) => b.categoryId.equals(categoryId))).go();
+  Future<void> setDecimals(bool on) => _set(_decimalsKey, on ? '1' : '0');
+
+  Future<void> setReminderOn(bool on) => _set(_reminderKey, on ? '1' : '0');
+
+  Future<void> setTheme(String theme) => _set(_themeKey, theme);
+
+  Future<void> _set(String key, String value) =>
+      into(settings).insertOnConflictUpdate(SettingsCompanion.insert(key: key, value: value));
+
+  /// Sets a category's limit for [month] (any day in it), or replaces it. Other months keep theirs.
+  Future<void> setBudget(int categoryId, DateTime month, int limitMinor) => into(budgets).insertOnConflictUpdate(
+    BudgetsCompanion.insert(categoryId: categoryId, month: monthKey(month), monthlyLimitMinor: limitMinor),
+  );
+
+  Future<void> clearBudget(int categoryId, DateTime month) =>
+      (delete(budgets)..where((b) => b.categoryId.equals(categoryId) & b.month.equals(monthKey(month)))).go();
 
   /// Every category with what went out of it and into it in [from, to), for the Categories tab.
   Stream<List<({Category category, int spent, int received})>> watchCategoryTotals(DateTime from, DateTime to) =>
@@ -314,8 +403,9 @@ class AppDatabase extends _$AppDatabase {
   Future<bool> categoryNameTaken(String name, {int? exceptId}) async =>
       (await select(categories).get()).any((c) => c.id != exceptId && c.name.toLowerCase() == name.toLowerCase());
 
-  Future<void> addCategory(String name, String icon) =>
-      into(categories).insert(CategoriesCompanion.insert(name: name, icon: icon));
+  /// A category of the user's own; [type] is 'expense' or 'income' and stays as chosen (MyMoney's Type switch is in Add only).
+  Future<void> addCategory(String name, String icon, {String type = 'expense'}) =>
+      into(categories).insert(CategoriesCompanion.insert(name: name, icon: icon, type: Value(type)));
 
   /// Renames one of the user's own categories and changes its icon.
   Future<void> editCategory(int id, String name, String icon) async {
@@ -325,24 +415,30 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  /// Deletes one of the user's own categories. Its transactions and learned merchants move to Other. Its
-  /// budget is dropped rather than moved: Other may have one already, and a budget is one row per category.
+  /// Deletes one of the user's own categories. Its money out moves to Other and its money in to Income, and its learned
+  /// merchants to whichever of the two suits its type. Its budgets (every month's) are dropped rather than moved:
+  /// Other may have one already, and a budget is one row per category and month.
   Future<void> deleteCategory(int id) => transaction(() async {
-    await _ownCategory(id);
-    final other = await (select(categories)..where((c) => c.name.equals('Other'))).getSingle();
-    await (update(transactions)..where((t) => t.categoryId.equals(id))).write(
-      TransactionsCompanion(categoryId: Value(other.id)),
-    );
+    final gone = await _ownCategory(id);
+    final byName = {for (final c in await select(categories).get()) c.name: c.id};
+    Future<void> refile(String direction, String to) =>
+        (update(transactions)..where((t) => t.categoryId.equals(id) & t.direction.equals(direction))).write(
+          TransactionsCompanion(categoryId: Value(byName[to]!)),
+        );
+    await refile('debit', 'Other');
+    await refile('credit', 'Income');
     await (update(merchantCategories)..where((m) => m.categoryId.equals(id))).write(
-      MerchantCategoriesCompanion(categoryId: Value(other.id)),
+      MerchantCategoriesCompanion(categoryId: Value(byName[gone.type == 'income' ? 'Income' : 'Other']!)),
     );
     await (delete(budgets)..where((b) => b.categoryId.equals(id))).go();
     await (delete(categories)..where((c) => c.id.equals(id))).go();
   });
 
-  Future<void> _ownCategory(int id) async {
+  /// The category [id], which must be one of the user's own.
+  Future<Category> _ownCategory(int id) async {
     final c = await (select(categories)..where((c) => c.id.equals(id))).getSingle();
     if (isSeededCategory(c)) throw StateError('"${c.name}" is a built-in category');
+    return c;
   }
 
   /// The merchants whose category the user fixed with "always use this category".

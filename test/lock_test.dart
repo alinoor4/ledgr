@@ -42,7 +42,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppTheme.dark,
+        theme: AppTheme.theme,
         builder: (context, child) => LockGate(authenticate: phone(answers), child: child!),
         home: Scaffold(body: screen),
       ),
@@ -113,17 +113,18 @@ void main() {
 
   testWidgets('the Preferences switch turns the lock on without locking the user out, and off again', (tester) async {
     await show(tester, const PreferencesScreen());
-    bool switched() => tester.widget<Switch>(find.byType(Switch)).value;
+    final lock = find.widgetWithText(SwitchListTile, 'Lock LEDGR');
+    bool switched() => tester.widget<SwitchListTile>(lock).value;
     expect(switched(), false);
 
-    await tester.tap(find.byType(Switch));
+    await tester.tap(lock);
     await settle(tester);
     expect(switched(), true);
     expect(await tester.runAsync(() => d.watchLockOn().first), true);
     expect(find.text('LEDGR is locked'), findsNothing); // the user is here, so no lock until they leave
     expect(asked, 0);
 
-    await tester.tap(find.byType(Switch));
+    await tester.tap(lock);
     await settle(tester);
     expect(switched(), false);
     expect(await tester.runAsync(() => d.watchLockOn().first), false);

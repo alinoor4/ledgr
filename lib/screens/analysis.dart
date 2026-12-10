@@ -6,12 +6,14 @@ import 'package:intl/intl.dart';
 
 import '../db.dart';
 import '../money.dart';
+import '../period.dart';
 import '../theme/app_colors.dart';
 import '../theme/category_icons.dart';
 import '../widgets.dart';
 
-/// MyMoney's Analysis: the month's figures under the month bar, then the chart picked from the menu. Every chart is
-/// worked out from the month's rows; Transfers are left out of every figure. The charts' doubles are for drawing only.
+/// MyMoney's Analysis: the period's figures under the period bar (a week, a month, 3 or 6 months, a year), then the
+/// chart picked from the menu. Every chart is worked out from the period's rows; Transfers are left out of every
+/// figure. The charts' doubles are for drawing only.
 class AnalysisScreen extends StatefulWidget {
   const AnalysisScreen({super.key});
 
@@ -25,23 +27,24 @@ enum _View {
   expenseFlow('Expense flow'),
   incomeFlow('Income flow'),
   accounts('Account analysis'),
-  months('Last 6 months'); // LEDGR's own: MyMoney's longer periods aren't built
+  months('Last 6 months'); // LEDGR's own: month by month, up to the period's last month
 
   const _View(this.label);
   final String label;
 }
 
 class _AnalysisScreenState extends State<AnalysisScreen> {
-  DateTime _month = monthRange(DateTime.now()).$1;
+  // shortcut: the period is this tab's own; MyMoney may share one across its tabs (its funnel dialog isn't in the
+  // screenshots yet), so look at that before giving Records and Budgets the same bar.
+  var _period = Period.of(PeriodKind.month, DateTime.now());
   var _view = _View.expenseOverview;
 
   @override
   Widget build(BuildContext context) {
-    final (from, to) = monthRange(_month);
-    final name = DateFormat.MMMM().format(_month);
+    final last = _period.lastDay;
     return Column(
       children: [
-        MonthHeader(_month, (m) => setState(() => _month = m)),
+        PeriodHeader(_period, (p) => setState(() => _period = p)),
         Expanded(
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(), // so a short page can still be pulled to sync
@@ -82,9 +85,16 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               ),
               const SizedBox(height: 16),
               if (_view == _View.months)
-                Live(key: ValueKey(('months', _month)), () => db.watchMonthly(_month, 6), (context, s) => _Months(s))
+                Live(
+                  key: ValueKey(('months', _period)),
+                  () => db.watchMonthly(DateTime(last.year, last.month), 6),
+                  (context, s) => _Months(s),
+                )
               else
-                Live(key: ValueKey(('rows', _month)), () => db.watchTx(from: from, to: to), (context, all) {
+                Live(key: ValueKey(('rows', _period)), () => db.watchTx(from: _period.start, to: _period.end), (
+                  context,
+                  all,
+                ) {
                   final rows = [
                     for (final r in all)
                       if (!r.category.excludeFromTotals) r,
@@ -94,10 +104,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                       if (r.tx.direction == d) r,
                   ];
                   return switch (_view) {
-                    _View.expenseOverview => _Overview(only('debit'), debit: true, month: name),
-                    _View.incomeOverview => _Overview(only('credit'), debit: false, month: name),
-                    _View.expenseFlow => _Flow(_month, only('debit'), debit: true),
-                    _View.incomeFlow => _Flow(_month, only('credit'), debit: false),
+                    _View.expenseOverview => _Overview(only('debit'), debit: true, when: _period.phrase),
+                    _View.incomeOverview => _Overview(only('credit'), debit: false, when: _period.phrase),
+                    _View.expenseFlow => _Flow(_period, only('debit'), debit: true),
+                    _View.incomeFlow => _Flow(_period, only('credit'), debit: false),
                     _ => Live(() => db.select(db.wallets).watch(), (context, wallets) => _Accounts(wallets, rows)),
                   };
                 }),
@@ -111,8 +121,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
 
 Color _colour(Category c) => (categoryStyles[c.icon] ?? categoryStyles['category']!).color;
 
-/// Rupees for an axis or a calendar day: "550", "9.7K".
-String _compact(num rupees) => NumberFormat.compact().format(rupees);
+/// Rupees for an axis or a calendar day: "550", "9.7K". Without decimals, "40" and not "40.5".
+String _compact(num rupees) =>
+    NumberFormat.compact().format(showDecimals || rupees.abs() >= 1000 ? rupees : rupees.round());
 
 /// A chart a screen reader skips with one line: the same figures are listed under it.
 Widget _chart(String label, Widget chart) => Semantics(
@@ -123,10 +134,10 @@ Widget _chart(String label, Widget chart) => Semantics(
 /// A donut of [rows] by category with its legend, then a row per category with its total, a bar and its share. Tapping
 /// a slice names it in the middle with its share (tap it again, or the empty middle, to clear).
 class _Overview extends StatefulWidget {
-  const _Overview(this.rows, {required this.debit, required this.month});
+  const _Overview(this.rows, {required this.debit, required this.when});
   final List<TxRow> rows; // one direction's
   final bool debit;
-  final String month;
+  final String when; // the period, as a sentence needs it: "December"
 
   @override
   State<_Overview> createState() => _OverviewState();
@@ -145,7 +156,7 @@ class _OverviewState extends State<_Overview> {
     final sorted = byCategory.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final total = widget.rows.fold(0, (s, r) => s + r.tx.amountMinor);
     if (total == 0) {
-      return EmptyState(Icons.donut_large, debit ? 'No spending in ${widget.month}.' : 'No income in ${widget.month}.');
+      return EmptyState(Icons.donut_large, debit ? 'No spending in ${widget.when}.' : 'No income in ${widget.when}.');
     }
     final picked = _touched != null && _touched! < sorted.length ? sorted[_touched!] : null;
     return Column(
@@ -240,7 +251,7 @@ class _ShareRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(vertical: 10),
-    decoration: const BoxDecoration(
+    decoration: BoxDecoration(
       border: Border(top: BorderSide(color: AppColors.border)),
     ),
     child: Row(
@@ -278,29 +289,41 @@ class _ShareRow extends StatelessWidget {
   );
 }
 
-/// Each day's total of [rows] as a line over [month], then the month as a calendar with each day's total.
+/// Each day's total of [rows] as a line over [period], then what the days came to: a calendar for a week or a month, a
+/// total for each month for anything longer.
 class _Flow extends StatelessWidget {
-  const _Flow(this.month, this.rows, {required this.debit});
-  final DateTime month;
+  const _Flow(this.period, this.rows, {required this.debit});
+  final Period period;
   final List<TxRow> rows; // one direction's
   final bool debit;
 
+  /// Whether the axis names the [x]th day (the first is 1): MyMoney's three for a week; the 1st and every 7th day of
+  /// a month; for longer, the 1st of each month (of every other month in a year).
+  bool _named(int x) {
+    if (x < 1 || x > period.days) return false;
+    final date = period.day(x - 1);
+    return switch (period.kind) {
+      PeriodKind.week => (x - 1) % 3 == 0,
+      PeriodKind.month => x == 1 || x % 7 == 0,
+      PeriodKind.year => date.day == 1 && date.month.isOdd,
+      _ => date.day == 1,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
-    final days = DateUtils.getDaysInMonth(month.year, month.month);
-    final perDay = List.filled(days + 1, 0); // by day of the month; [0] stays 0
+    final days = period.days;
+    final perDay = List.filled(days + 1, 0); // by day of the period, the first being 1; [0] stays 0
     for (final r in rows) {
-      perDay[r.tx.occurredAt.day] += r.tx.amountMinor;
+      perDay[period.offsetOf(r.tx.occurredAt) + 1] += r.tx.amountMinor;
     }
     final top = perDay.reduce(max) / 100 * 1.1; // headroom over the highest day
     final colour = debit ? AppColors.expense : AppColors.income;
     if (top == 0) {
-      return EmptyState(
-        Icons.show_chart,
-        '${debit ? 'No spending' : 'No income'} in ${DateFormat.MMMM().format(month)}.',
-      );
+      return EmptyState(Icons.show_chart, '${debit ? 'No spending' : 'No income'} in ${period.phrase}.');
     }
-    const small = TextStyle(fontSize: 11, color: AppColors.muted);
+    final small = TextStyle(fontSize: 11, color: AppColors.muted);
+    final axisDay = days > 31 ? DateFormat.MMM() : DateFormat('MMM d'); // months only, when days would crowd
     return Column(
       children: [
         _chart(
@@ -319,6 +342,7 @@ class _Flow extends StatelessWidget {
                     color: colour,
                     barWidth: 2,
                     dotData: FlDotData(
+                      show: days <= 35, // a dot a day would hide a longer line
                       getDotPainter: (_, _, _, _) => FlDotCirclePainter(
                         radius: 3,
                         color: AppColors.background, // hollow, as MyMoney draws them
@@ -342,10 +366,9 @@ class _Flow extends StatelessWidget {
                     sideTitles: SideTitles(
                       showTitles: true,
                       reservedSize: 24,
-                      interval: 7,
-                      // The 1st and every 7th day (fl_chart counts from 0, not from minX); not the month's last day too.
-                      getTitlesWidget: (v, meta) => v.toInt() == 1 || v.toInt() % 7 == 0
-                          ? Text(DateFormat('MMM d').format(DateTime(month.year, month.month, v.toInt())), style: small)
+                      interval: 1, // asked about each day; _named picks (fl_chart counts from 0, not from minX)
+                      getTitlesWidget: (v, meta) => _named(v.toInt())
+                          ? Text(axisDay.format(period.day(v.toInt() - 1)), style: small)
                           : const SizedBox.shrink(),
                     ),
                   ),
@@ -355,7 +378,7 @@ class _Flow extends StatelessWidget {
                 gridData: FlGridData(
                   drawVerticalLine: false,
                   horizontalInterval: top / 3,
-                  getDrawingHorizontalLine: (_) => const FlLine(color: AppColors.border, strokeWidth: 1),
+                  getDrawingHorizontalLine: (_) => FlLine(color: AppColors.border, strokeWidth: 1),
                 ),
                 borderData: FlBorderData(show: false),
                 // A tap on the line names the day and its total, as MyMoney's tooltip does.
@@ -365,7 +388,7 @@ class _Flow extends StatelessWidget {
                     getTooltipItems: (spots) => [
                       for (final s in spots)
                         LineTooltipItem(
-                          '${DateFormat('MMM d').format(DateTime(month.year, month.month, s.x.toInt()))}\n'
+                          '${DateFormat('MMM d').format(period.day(s.x.toInt() - 1))}\n'
                           '${formatMinor(perDay[s.x.toInt()])}',
                           TextStyle(color: colour, fontWeight: FontWeight.w600),
                         ),
@@ -377,23 +400,27 @@ class _Flow extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 24),
-        _Calendar(month, perDay, debit: debit),
+        if (period.kind == PeriodKind.week || period.kind == PeriodKind.month)
+          _Calendar(period, perDay, debit: debit)
+        else
+          _MonthTotals(period, perDay, debit: debit),
       ],
     );
   }
 }
 
-/// [month] as weeks, Sunday first, each day with what [perDay] says it came to.
+/// A week or a month as weeks, Sunday first, each day with what [perDay] says it came to.
 class _Calendar extends StatelessWidget {
-  const _Calendar(this.month, this.perDay, {required this.debit});
-  final DateTime month;
-  final List<int> perDay; // by day of the month
+  const _Calendar(this.period, this.perDay, {required this.debit});
+  final Period period;
+  final List<int> perDay; // by day of the period, the first being 1
   final bool debit;
 
-  Widget _day(int? d) {
-    if (d == null) return const SizedBox(height: 52);
-    final minor = perDay[d];
-    final label = DateFormat.MMMd().format(DateTime(month.year, month.month, d));
+  Widget _day(int? x) {
+    if (x == null) return const SizedBox(height: 52);
+    final minor = perDay[x];
+    final date = period.day(x - 1);
+    final label = DateFormat.MMMd().format(date);
     return Semantics(
       label: minor == 0 ? label : '$label, ${debit ? 'spent' : 'received'} ${formatMinor(minor)}',
       excludeSemantics: true,
@@ -404,7 +431,7 @@ class _Calendar extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('$d', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+              Text('${date.day}', style: TextStyle(fontSize: 12, color: AppColors.muted)),
               const Spacer(),
               if (minor > 0)
                 Align(
@@ -425,22 +452,22 @@ class _Calendar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lead = DateTime(month.year, month.month).weekday % 7; // empty cells before the 1st: Sunday is weekday 7
-    final cells = <int?>[for (var i = 0; i < lead; i++) null, for (var d = 1; d < perDay.length; d++) d];
+    final lead = period.start.weekday % 7; // empty cells before the first day: Sunday is weekday 7
+    final cells = <int?>[for (var i = 0; i < lead; i++) null, for (var x = 1; x < perDay.length; x++) x];
     while (cells.length % 7 != 0) {
       cells.add(null);
     }
-    const line = BorderSide(color: AppColors.border);
+    final line = BorderSide(color: AppColors.border);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(DateFormat('MMMM, y').format(month), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        Text(period.label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         Table(
-          border: const TableBorder(horizontalInside: line, verticalInside: line, bottom: line),
+          border: TableBorder(horizontalInside: line, verticalInside: line, bottom: line),
           children: [
             TableRow(
-              decoration: const BoxDecoration(border: Border(bottom: line)),
+              decoration: BoxDecoration(border: Border(bottom: line)),
               children: [
                 for (final d in const ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
                   Padding(
@@ -458,6 +485,53 @@ class _Calendar extends StatelessWidget {
   }
 }
 
+/// What [perDay] came to in each month a 3-month, 6-month or year period touches: too many days for a calendar.
+class _MonthTotals extends StatelessWidget {
+  const _MonthTotals(this.period, this.perDay, {required this.debit});
+  final Period period;
+  final List<int> perDay; // by day of the period, the first being 1
+  final bool debit;
+
+  @override
+  Widget build(BuildContext context) {
+    final totals = <DateTime, int>{}; // by the 1st of the month, in date order
+    for (var x = 1; x < perDay.length; x++) {
+      final d = period.day(x - 1);
+      totals.update(DateTime(d.year, d.month), (s) => s + perDay[x], ifAbsent: () => perDay[x]);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(period.label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        for (final e in totals.entries)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: AppColors.border)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  // shrinks, not overflows, when the phone's text size is large
+                  child: Text(DateFormat('MMMM, y').format(e.key), maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                const SizedBox(width: 12),
+                e.value == 0
+                    ? Text(formatMinor(0), style: mutedStyle)
+                    : Text(
+                        '${debit ? '-' : '+'}${formatMinor(e.value)}',
+                        style: TextStyle(color: debit ? AppColors.expense : AppColors.income),
+                      ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// A pair of bars per wallet, what went out of it and what came in, then a row per wallet with the two figures.
 class _Accounts extends StatelessWidget {
   const _Accounts(this.wallets, this.rows);
@@ -468,7 +542,7 @@ class _Accounts extends StatelessWidget {
   Widget build(BuildContext context) {
     final (:out, :into) = walletSums(wallets, rows);
     final top = [...out.values, ...into.values].fold(0, max) / 100 * 1.1;
-    const small = TextStyle(fontSize: 11, color: AppColors.muted);
+    final small = TextStyle(fontSize: 11, color: AppColors.muted);
     Widget key(String name, Color c) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -546,7 +620,7 @@ class _Accounts extends StatelessWidget {
                   gridData: FlGridData(
                     drawVerticalLine: false,
                     horizontalInterval: top / 3,
-                    getDrawingHorizontalLine: (_) => const FlLine(color: AppColors.border, strokeWidth: 1),
+                    getDrawingHorizontalLine: (_) => FlLine(color: AppColors.border, strokeWidth: 1),
                   ),
                   borderData: FlBorderData(show: false),
                   barTouchData: BarTouchData(enabled: false),
@@ -571,7 +645,7 @@ class _WalletRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(vertical: 10),
-    decoration: const BoxDecoration(
+    decoration: BoxDecoration(
       border: Border(top: BorderSide(color: AppColors.border)),
     ),
     child: Row(
@@ -599,7 +673,7 @@ class _Months extends StatelessWidget {
     final top = series.fold(0, (m, s) => max(m, max(s.expense, s.income))); // fills a bar
     return Column(
       children: [
-        const Align(
+        Align(
           alignment: Alignment.centerLeft,
           child: Text('Spent and income in each month, newest first.', style: mutedStyle),
         ),

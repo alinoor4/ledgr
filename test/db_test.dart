@@ -1,8 +1,11 @@
 // The database layer on the laptop: in-memory drift, which also runs on the SQLCipher library the
 // build picks (pubspec `hooks`), so a schema or SQL mistake shows up here before it reaches a phone.
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ledgr/backup.dart';
 import 'package:ledgr/db.dart';
 import 'package:ledgr/sync.dart' show saveTransfer;
 
@@ -39,6 +42,24 @@ void main() {
     expect(cats.map((c) => c.name), ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Transfers', 'Income', 'Other']);
     expect(cats.singleWhere((c) => c.excludeFromTotals).name, 'Transfers');
     expect((await d.select(d.wallets).get()).single.name, 'Cash');
+    expect({for (final c in cats) c.name: c.type}, {
+      'Food': 'expense', 'Transport': 'expense', 'Bills': 'expense', 'Shopping': 'expense', 'Mobile': 'expense',
+      'Transfers': 'both', 'Income': 'income', 'Other': 'expense',
+    });
+  });
+
+  test('a category is offered for the direction its type names; Transfers for both', () async {
+    await d.addCategory('Salary', 'work', type: 'income');
+    await d.addCategory('Rent', 'home'); // expense unless said otherwise
+    final offered = {
+      for (final c in await d.select(d.categories).get())
+        c.name: (fitsDirection(c, 'debit'), fitsDirection(c, 'credit')),
+    };
+    expect(offered['Food'], (true, false));
+    expect(offered['Income'], (false, true));
+    expect(offered['Salary'], (false, true));
+    expect(offered['Rent'], (true, false));
+    expect(offered['Transfers'], (true, true));
   });
 
   test('balance counts transfers, totals do not', () async {
@@ -177,39 +198,117 @@ void main() {
     expect((cash.icon, cash.openingBalanceMinor), (null, 1234));
   });
 
-  test('a version-1 ledger upgrades to version 2: its rows stay, and its wallets get an empty icon', () async {
-    // The v1 schema exactly as SQLite stored it, dumped from the last build before wallets had an icon.
-    const v1 = [
-      'CREATE TABLE "wallets" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "provider" TEXT NULL, "opening_balance_minor" INTEGER NOT NULL DEFAULT 0, "last_balance_minor" INTEGER NULL, "last_balance_at" INTEGER NULL)',
-      'CREATE TABLE "categories" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "icon" TEXT NOT NULL, "exclude_from_totals" INTEGER NOT NULL DEFAULT 0 CHECK ("exclude_from_totals" IN (0, 1)))',
-      'CREATE TABLE "transactions" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "wallet_id" INTEGER NOT NULL REFERENCES wallets (id), "direction" TEXT NOT NULL, "amount_minor" INTEGER NOT NULL, "counterparty" TEXT NULL, "category_id" INTEGER NOT NULL REFERENCES categories (id), "occurred_at" INTEGER NOT NULL, "source" TEXT NOT NULL, "source_ref" TEXT NULL, "raw_text" TEXT NULL, "note" TEXT NULL, UNIQUE ("source", "source_ref"))',
-      'CREATE TABLE "review_items" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "source" TEXT NOT NULL, "source_ref" TEXT NOT NULL, "sender" TEXT NOT NULL, "body" TEXT NOT NULL, "received_at" INTEGER NOT NULL, UNIQUE ("source", "source_ref"))',
-      'CREATE TABLE "merchant_categories" ("merchant" TEXT NOT NULL, "category_id" INTEGER NOT NULL REFERENCES categories (id), PRIMARY KEY ("merchant"))',
-      'CREATE TABLE "budgets" ("category_id" INTEGER NOT NULL REFERENCES categories (id), "monthly_limit_minor" INTEGER NOT NULL, PRIMARY KEY ("category_id"))',
-      'CREATE TABLE "settings" ("key" TEXT NOT NULL, "value" TEXT NOT NULL, PRIMARY KEY ("key"))',
-      'CREATE TABLE "senders" ("address" TEXT NOT NULL, "wallet_id" INTEGER NULL REFERENCES wallets (id), PRIMARY KEY ("address"))',
+  // The version-1 tables exactly as SQLite stored them, dumped from the last build before wallets had an icon.
+  // Version 2 added wallets.icon; version 3 changed categories and budgets.
+  const v1Tables = [
+    'CREATE TABLE "wallets" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "provider" TEXT NULL, "opening_balance_minor" INTEGER NOT NULL DEFAULT 0, "last_balance_minor" INTEGER NULL, "last_balance_at" INTEGER NULL)',
+    'CREATE TABLE "categories" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "icon" TEXT NOT NULL, "exclude_from_totals" INTEGER NOT NULL DEFAULT 0 CHECK ("exclude_from_totals" IN (0, 1)))',
+    'CREATE TABLE "transactions" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "wallet_id" INTEGER NOT NULL REFERENCES wallets (id), "direction" TEXT NOT NULL, "amount_minor" INTEGER NOT NULL, "counterparty" TEXT NULL, "category_id" INTEGER NOT NULL REFERENCES categories (id), "occurred_at" INTEGER NOT NULL, "source" TEXT NOT NULL, "source_ref" TEXT NULL, "raw_text" TEXT NULL, "note" TEXT NULL, UNIQUE ("source", "source_ref"))',
+    'CREATE TABLE "review_items" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "source" TEXT NOT NULL, "source_ref" TEXT NOT NULL, "sender" TEXT NOT NULL, "body" TEXT NOT NULL, "received_at" INTEGER NOT NULL, UNIQUE ("source", "source_ref"))',
+    'CREATE TABLE "merchant_categories" ("merchant" TEXT NOT NULL, "category_id" INTEGER NOT NULL REFERENCES categories (id), PRIMARY KEY ("merchant"))',
+    'CREATE TABLE "budgets" ("category_id" INTEGER NOT NULL REFERENCES categories (id), "monthly_limit_minor" INTEGER NOT NULL, PRIMARY KEY ("category_id"))',
+    'CREATE TABLE "settings" ("key" TEXT NOT NULL, "value" TEXT NOT NULL, PRIMARY KEY ("key"))',
+    'CREATE TABLE "senders" ("address" TEXT NOT NULL, "wallet_id" INTEGER NULL REFERENCES wallets (id), PRIMARY KEY ("address"))',
+  ];
+
+  /// Opens a second ledger beside setUp's, made by running [statements] on an empty file.
+  AppDatabase opened(List<String> statements) {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final old = AppDatabase(NativeDatabase.memory(setup: (raw) => statements.forEach(raw.execute)));
+    addTearDown(old.close);
+    return old;
+  }
+
+  Future<int> userVersion(AppDatabase db) =>
+      db.customSelect('PRAGMA user_version').map((r) => r.read<int>('user_version')).getSingle();
+
+  test('a version-1 ledger upgrades through to the current version: its rows stay, wallets get an empty icon', () async {
+    final old = opened([
+      ...v1Tables,
       "INSERT INTO categories (name, icon) VALUES ('Other', 'category')",
       "INSERT INTO wallets (name, provider, opening_balance_minor, last_balance_minor) VALUES ('Cash', 'cash', 5000, NULL), ('Meezan', 'meezan', 0, 777700)",
       "INSERT INTO transactions (wallet_id, direction, amount_minor, category_id, occurred_at, source) VALUES (1, 'debit', 250, 1, 1796000000, 'manual')",
       "INSERT INTO settings (key, value) VALUES ('smsCursor', '1796000000000')",
       'PRAGMA user_version = 1',
-    ];
-    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true; // this test opens a second ledger beside setUp's
-    final old = AppDatabase(NativeDatabase.memory(setup: (raw) => v1.forEach(raw.execute)));
-    addTearDown(old.close);
+    ]);
 
-    expect(await old.customSelect('PRAGMA user_version').map((r) => r.read<int>('user_version')).getSingle(), 2);
+    expect(await userVersion(old), 3);
     expect((await old.select(old.wallets).get()).map((w) => (w.name, w.provider, w.openingBalanceMinor, w.lastBalanceMinor, w.icon)), [
       ('Cash', 'cash', 5000, null, null),
       ('Meezan', 'meezan', 0, 777700, null),
     ]);
     expect((await old.select(old.transactions).get()).single.amountMinor, 250);
     expect((await old.select(old.settings).get()).single.value, '1796000000000');
+    expect((await old.select(old.categories).get()).single.type, 'expense');
     // Cash still adds up (its 50.00 opening less the 2.50 debit) and Meezan still shows its quote.
     expect([for (final b in await old.watchBalances().first) b.balance], [4750, 777700]);
 
     await old.addWallet('Savings', 'savings', 0); // the new column works
     expect((await old.select(old.wallets).get()).last.icon, 'savings');
+  });
+
+  test('a version-2 ledger upgrades to version 3: categories get a type, and each limit becomes this month\'s', () async {
+    // Version 2 as a new install stored it: wallets.icon last, categories without a type, one budget row per category.
+    final v2Tables = [
+      for (final s in v1Tables)
+        s.startsWith('CREATE TABLE "wallets"') ? '${s.substring(0, s.length - 1)}, "icon" TEXT NULL)' : s,
+    ];
+    // The tables version 3 left alone must read exactly as a new version-3 ledger stores them, or this fixture is wrong.
+    final fresh = {
+      for (final r in await d.customSelect("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get())
+        r.read<String>('name'): r.read<String>('sql'),
+    };
+    for (final s in v2Tables) {
+      final name = RegExp(r'CREATE TABLE "(\w+)"').firstMatch(s)![1]!;
+      if (name != 'categories' && name != 'budgets') expect(s, fresh[name], reason: name);
+    }
+
+    final old = opened([
+      ...v2Tables,
+      "INSERT INTO categories (name, icon, exclude_from_totals) VALUES ('Food', 'restaurant', 0), ('Transfers', 'swap_horiz', 1), ('Income', 'work', 0), ('Other', 'category', 0), "
+          "('Salary', 'work', 0), ('Gifts', 'category', 0), ('Rent', 'home', 0)",
+      "INSERT INTO wallets (name, provider) VALUES ('Cash', 'cash')",
+      // Food: spent; Salary: money in only; Gifts: both ways; Rent: nothing yet.
+      "INSERT INTO transactions (wallet_id, direction, amount_minor, category_id, occurred_at, source) VALUES "
+          "(1, 'debit', 250, 1, 1796000000, 'manual'), (1, 'credit', 900, 5, 1796000100, 'manual'), "
+          "(1, 'credit', 100, 6, 1796000200, 'manual'), (1, 'debit', 300, 6, 1796000300, 'manual')",
+      "INSERT INTO budgets (category_id, monthly_limit_minor) VALUES (1, 300000), (7, 5000000)",
+      'PRAGMA user_version = 2',
+    ]);
+
+    expect(await userVersion(old), 3);
+    expect({for (final c in await old.select(old.categories).get()) c.name: c.type}, {
+      'Food': 'expense', 'Transfers': 'both', 'Income': 'income', 'Other': 'expense',
+      'Salary': 'income', // only ever took money in
+      'Gifts': 'expense', // both ways, so the default
+      'Rent': 'expense', // no history, so the default
+    });
+    expect((await old.select(old.transactions).get()).length, 4);
+    final thisMonth = DateTime(DateTime.now().year, DateTime.now().month);
+    expect([for (final b in await old.select(old.budgets).get()) (b.categoryId, b.month, b.monthlyLimitMinor)], [
+      (1, monthKey(thisMonth), 300000),
+      (7, monthKey(thisMonth), 5000000),
+    ]);
+    // The limits are this month's only, and a limit for another month sits beside them.
+    Future<Map<String, int?>> limits(DateTime month) async => {
+      for (final r in await old.watchBudgetRows(month, DateTime(month.year, month.month + 1)).first) r.category.name: r.limit,
+    };
+    expect((await limits(thisMonth))['Food'], 300000);
+    expect((await limits(DateTime(thisMonth.year, thisMonth.month - 1)))['Food'], isNull);
+    await old.setBudget(1, DateTime(thisMonth.year, thisMonth.month - 1), 123400);
+    expect((await old.select(old.budgets).get()).length, 3);
+    expect((await limits(thisMonth))['Food'], 300000);
+    expect((await old.customSelect('PRAGMA foreign_key_check').get()), isEmpty);
+
+    // The phone's ledger is an upgraded one: its backup must restore into a new ledger as it is.
+    final tmp = Directory.systemTemp.createTempSync('ledgr_upgraded');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    await backupTo(old, '${tmp.path}/b.ledgr', 'correct horse');
+    await restoreBackup(d, '${tmp.path}/b.ledgr', 'correct horse');
+    expect(await d.select(d.wallets).get(), await old.select(old.wallets).get());
+    expect(await d.select(d.categories).get(), await old.select(old.categories).get());
+    expect(await d.select(d.transactions).get(), await old.select(old.transactions).get());
+    expect(await d.select(d.budgets).get(), await old.select(old.budgets).get());
   });
 
   test('a user category is added, renamed and deleted; deleting moves its rows to Other and drops its budget; the built-in ones refuse', () async {
@@ -222,7 +321,8 @@ void main() {
 
     await add('debit', 100, 'Housing');
     await d.into(d.merchantCategories).insert(MerchantCategoriesCompanion.insert(merchant: 'landlord', categoryId: rent.id));
-    await d.setBudget(rent.id, 5000000);
+    await d.setBudget(rent.id, _from, 5000000);
+    await d.setBudget(rent.id, _to, 4000000); // a limit for another month goes too
     await d.deleteCategory(rent.id);
 
     final other = await categoryId('Other');
@@ -248,24 +348,52 @@ void main() {
     expect(totals, hasLength(8)); // every category is listed, used or not
   });
 
-  test('a budget is set, replaced and cleared; its row shows the month\'s spending and skips Transfers and Income', () async {
+  test('a budget is set, replaced and cleared for one month; its row shows that month\'s spending and skips Transfers and Income', () async {
     await add('debit', 1000, 'Food');
     await add('debit', 500, 'Food');
     await add('credit', 200, 'Food'); // money in is not spending
     await add('debit', 700, 'Bills', at: DateTime(2026, 11, 30)); // last month
     await add('debit', 9000, 'Transfers');
-    Future<Map<String, (int?, int)>> rows() async => {
-      for (final r in await d.watchBudgetRows(_from, _to).first) r.category.name: (r.limit, r.spent),
+    await d.addCategory('Salary', 'work', type: 'income'); // an income category of the user's own gets no limit either
+    Future<Map<String, (int?, int)>> rows([DateTime? from]) async => {
+      for (final r in await d.watchBudgetRows(from ?? _from, DateTime((from ?? _from).year, (from ?? _from).month + 1)).first)
+        r.category.name: (r.limit, r.spent),
     };
 
     expect((await rows()).keys, ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Other']);
     final food = await categoryId('Food');
-    await d.setBudget(food, 300000);
-    await d.setBudget(food, 400000);
+    await d.setBudget(food, _from, 300000);
+    await d.setBudget(food, DateTime(2026, 12, 20), 400000); // any day in the month: it replaces the first
     expect(await rows(), containsPair('Food', (400000, 1500)));
     expect(await rows(), containsPair('Bills', (null, 0)));
-    await d.clearBudget(food);
+    expect(await rows(DateTime(2026, 11)), containsPair('Food', (null, 0))); // November has no limits
+    expect(await rows(DateTime(2026, 11)), containsPair('Bills', (null, 700)));
+
+    await d.setBudget(food, DateTime(2026, 11), 250000);
+    expect(await rows(DateTime(2026, 11)), containsPair('Food', (250000, 0)));
+    expect(await rows(), containsPair('Food', (400000, 1500))); // December's is not touched
+
+    await d.clearBudget(food, _from);
     expect(await rows(), containsPair('Food', (null, 1500)));
+    expect(await rows(DateTime(2026, 11)), containsPair('Food', (250000, 0))); // November's stays
+  });
+
+  test('deleting an income category files its money in under Income and its money out under Other', () async {
+    await d.addCategory('Salary', 'work', type: 'income');
+    final salary = await categoryId('Salary');
+    Future<void> into(String direction, int minor) => d.into(d.transactions).insert(
+      TransactionsCompanion.insert(
+        walletId: 1, direction: direction, amountMinor: minor, categoryId: salary, occurredAt: DateTime(2026, 12, 5), source: 'manual',
+      ),
+    );
+    await into('credit', 900);
+    await into('debit', 40); // a reversal, say
+    await d.into(d.merchantCategories).insert(MerchantCategoriesCompanion.insert(merchant: 'acme ltd', categoryId: salary));
+    await d.deleteCategory(salary);
+
+    final rows = await d.select(d.transactions).get();
+    expect({for (final t in rows) t.direction: t.categoryId}, {'credit': await categoryId('Income'), 'debit': await categoryId('Other')});
+    expect((await d.select(d.merchantCategories).get()).single.categoryId, await categoryId('Income')); // an income category's merchants
   });
 
   test('learned merchants are listed with their category and can be forgotten', () async {
