@@ -122,6 +122,16 @@ tool/                screenshot generator
 docs/                project plan
 ```
 
+## Releasing
+
+Each release's notes live in [CHANGELOG.md](CHANGELOG.md).
+
+1. Bump `version:` in `pubspec.yaml`, for example `1.0.0-beta.2+3`. The number after `+` must go up every time.
+2. Add a `## 1.0.0-beta.2 — <date>` section to `CHANGELOG.md`.
+3. Commit and push to `main`, then run `tool/release.sh`.
+
+The script tests, builds and checks the APK, tags the version and publishes the GitHub Release. Its check confirms the APK is signed with the release key and asks for no internet permission. It needs `android/key.properties` and the release keystore, which are kept out of git.
+
 ## Status
 
 This is a course project (CSC303, Mobile Application Development), and a work in progress. The app and its screens are built, as set out in the [plan](docs/LEDGR_PLAN_v2.md). The message templates and the corpus are not finished: real samples are being collected to build both, to add formats for the providers marked "review" above, and to read fees.
