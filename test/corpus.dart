@@ -6,7 +6,7 @@
 // dumps stay in private/. When adding a case, replace names, phone numbers, account numbers and
 // transaction IDs with fakes of the same length and shape, and change nothing else.
 //
-// Covered: Mashreq NEO (8025), Meezan (8079) and the JazzCash promos by text; by app, JazzCash's payment
+// Covered: Mashreq NEO (8025) and Meezan (8079) by text (JazzCash's promo sender is ignored whole); by app, JazzCash's payment
 // notification and NayaPay's money-in and money-out notifications. No JazzCash payment text has turned up
 // in the inbox so far.
 
@@ -294,18 +294,6 @@ const corpus = <Case>[
   Case(
     '8079',
     r'''Your Verified-Secure transaction OTP is 7310 for Amount PKR 1,450.00 using Visa Card 4123 at WWW-DEMOSHOP-COM. Valid for 5 mins.''',
-    'ignore',
-  ),
-
-  // JazzCash: only promos have turned up from this sender.
-  Case(
-    'JazzCash',
-    r'''JazzCash account abhi open karein aur Rs.500 hasil karein! Rs.200 foran + Rs.300, 7 din tuk. App: https://jazzconsumerapp.page.link/invite''',
-    'ignore',
-  ),
-  Case(
-    'JazzCash',
-    r'''JazzCash se Load & Bundle karein or poori raqam wapas payein! Max Rs.500 tak. App: https://play.google.com/store/apps/details?id=com.techlogix.mobilinkcustomer''',
     'ignore',
   ),
 

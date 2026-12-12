@@ -47,7 +47,7 @@ void main() {
             walletId: nayapay,
             direction: 'credit',
             amountMinor: 50000,
-            categoryId: cat['Other income']!,
+            categoryId: cat['Miscellaneous']!,
             occurredAt: DateTime.now().subtract(const Duration(hours: 1)),
             source: 'notif',
             counterparty: const Value('Ahmed'),
@@ -179,7 +179,7 @@ void main() {
     await show(tester, const Scaffold(body: RecordsScreen()));
     await tap(tester, find.text('Ahmed'));
     expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Income')), findsOneWidget);
-    for (final line in ['Wallet: NayaPay', 'Category: Other income', 'Name: Ahmed', 'Source: Notification']) {
+    for (final line in ['Wallet: NayaPay', 'Category: Miscellaneous', 'Name: Ahmed', 'Source: Notification']) {
       expect(find.text(line), findsOneWidget, reason: line);
     }
     expect(find.text('Rs. 500 received from AHMED. TID 998877'), findsOneWidget);

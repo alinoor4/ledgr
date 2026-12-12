@@ -67,13 +67,15 @@ void main() {
       await importMessages(d, [_sms(1, '8025', _received), _sms(2, '8025', _careem)]);
       final wallets = await d.select(d.wallets).get();
       expect(wallets.map((w) => w.name), ['Cash', 'Mashreq NEO']);
+      // made whole, as the wallet form would: its kind and that kind's icon
+      expect((wallets.last.provider, wallets.last.type, wallets.last.icon), ('mashreq', 'bank', 'account_balance'));
       expect(wallets.last.provider, 'mashreq');
 
       final rows = await d.watchTx().first;
       final careem = rows.firstWhere((r) => r.tx.direction == 'debit');
       expect((careem.tx.amountMinor, careem.tx.counterparty, careem.category.name), (35000, 'Careem', 'Transport'));
       expect((careem.tx.source, careem.tx.rawText, careem.tx.occurredAt), ('sms', _careem, _noon));
-      expect(rows.firstWhere((r) => r.tx.direction == 'credit').category.name, 'Other income');
+      expect(rows.firstWhere((r) => r.tx.direction == 'credit').category.name, 'Miscellaneous');
     });
 
     test('promos are dropped, a dollar spend waits in review, and nothing is stored twice', () async {
@@ -204,7 +206,7 @@ void main() {
     test('a text and a notification that both wait in review are kept once, whichever came first', () async {
       const jazz = 'com.techlogix.mobilinkcustomer';
       await importMessages(d, [
-        _sms(1, 'JazzCash', 'Rs 100 sent to a friend', t),
+        _sms(1, '8558', 'Rs 100 sent to a friend', t),
         _push(jazz, 1, 'Rs 100 sent to a friend', t),
       ]);
       expect((await d.select(d.reviewItems).get()).map((i) => i.source), ['sms']);
@@ -212,7 +214,7 @@ void main() {
       await d.delete(d.reviewItems).go();
       await importMessages(d, [
         _push(jazz, 2, 'Rs 100 sent to a friend', t),
-        _sms(2, 'JazzCash', 'Rs 100 sent to a friend', t),
+        _sms(2, '8558', 'Rs 100 sent to a friend', t),
       ]);
       expect((await d.select(d.reviewItems).get()).map((i) => i.source), ['sms']);
     });
@@ -420,7 +422,7 @@ void main() {
       ]);
       expect(
         (await d.watchTx().first).map((r) => r.category.name),
-        unorderedEquals(['Other', 'Other income', 'Other', 'Other income', 'Other', 'Other income']),
+        unorderedEquals(['Other', 'Miscellaneous', 'Other', 'Miscellaneous', 'Other', 'Miscellaneous']),
       );
       expect(await d.select(d.merchantCategories).get(), isEmpty);
       expect(pairTransfers(await d.watchTx().first).map((i) => i.$2), everyElement(isNull)); // six rows shown
@@ -504,7 +506,7 @@ void main() {
       ]);
       await deleteTransfer(d, (await d.select(d.transactions).get()).first);
       expect((await d.watchTx().first).map((r) => r.category.name), [
-        'Other income',
+        'Miscellaneous',
         'Other',
       ]); // not Transfers by the name
       expect(await d.select(d.transactions).get(), hasLength(2));
@@ -624,9 +626,9 @@ void main() {
       );
       expect(r.summary, 'Nothing new');
       final read = calls.firstWhere((c) => c.method == 'readSms').arguments as Map;
-      expect(read['senders'], ['8025', '8079', 'JazzCash']);
+      expect(read['senders'], ['8025', '8079', '8558']);
       final known = (calls.firstWhere((c) => c.method == 'newSenders').arguments as Map)['known'] as List;
-      expect(known, containsAll(['8025', '8079', 'JazzCash', 'Jazz', 'JAZZ OFFER', '7220']));
+      expect(known, containsAll(['8025', '8079', '8558', 'Jazz', 'JAZZ OFFER', 'JazzCash', '7220']));
 
       await syncSms(d, askHistory: () async => fail('asked twice'), askSenders: noPrompt);
       expect(asked, 1);
@@ -665,7 +667,7 @@ void main() {
       calls.clear();
       await syncSms(d, askHistory: () async => fail('asked twice'), askSenders: noPrompt);
       final read = calls.firstWhere((c) => c.method == 'readSms').arguments as Map;
-      expect(read['senders'], ['8025', '8079', 'JazzCash', '0300111'], reason: 'an ignored sender is never read');
+      expect(read['senders'], ['8025', '8079', '8558', '0300111'], reason: 'an ignored sender is never read');
     });
 
     test('deleting the wallet a sender was tracked into makes the sender new again, not an ignored one', () async {
@@ -746,12 +748,12 @@ void main() {
             : <Object?>[];
         await syncSms(d, askHistory: () async => false, askSenders: noPrompt);
         // An SMS from the same wallet that no template reads either: it joins the wallet the notification made.
-        await importMessages(d, [Sms('9:1700000000000', 'JazzCash', 'Rs 100 sent to a friend', DateTime(2026))]);
+        await importMessages(d, [Sms('9:1700000000000', '8558', 'Rs 100 sent to a friend', DateTime(2026))]);
 
         expect((await d.select(d.wallets).get()).where((w) => w.name == 'JazzCash'), hasLength(1));
         expect((await d.select(d.reviewItems).get()).map((i) => i.source), unorderedEquals(['notif', 'sms']));
         final read = calls.firstWhere((c) => c.method == 'readSms').arguments as Map;
-        expect(read['senders'], ['8025', '8079', 'JazzCash']);
+        expect(read['senders'], ['8025', '8079', '8558']);
       },
     );
 

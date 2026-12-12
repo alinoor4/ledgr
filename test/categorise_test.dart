@@ -9,7 +9,7 @@ void main() {
     expect(categoryName('debit', 'Acme Notes by Acme', {}), 'Other');
     expect(categoryName('debit', 'careem', {'careem': 'Food'}), 'Food');
     expect(categoryName('debit', null, {}), 'Other');
-    expect(categoryName('credit', null, {}), 'Other income');
+    expect(categoryName('credit', null, {}), 'Miscellaneous');
     expect(categoryName('credit', 'Zain Abbas', {'zain abbas': 'Transfers'}), 'Transfers');
   });
 }

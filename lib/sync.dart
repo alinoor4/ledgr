@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'categorise.dart';
 import 'db.dart';
 import 'parser.dart';
+import 'theme/category_icons.dart' show walletTypes;
 
 const _native = MethodChannel('ledgr/native');
 
@@ -63,7 +64,8 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
     // Screen reading was removed on Dec 8. A screen still queued or waiting in review from before is never read by a
     // template: a list screen (JazzCash's notification inbox) shows old payments in their notifications' words.
     final r = p == null || m.source == 'screen' ? null : parse(p, m.body);
-    if (r?.kind == 'ignore') {
+    // an ignored sender is never read, but Retry all can hand back what waited from it before it was ignored
+    if (r?.kind == 'ignore' || ignoredSenders.contains(m.sender)) {
       out.ignored++;
     } else if (p == null || r == null) {
       // No template matched (or the sender is one the user approved at the prompt): keep it only
@@ -138,7 +140,8 @@ Future<Imported> importMessages(AppDatabase db, List<Sms> msgs, {DateTime? curso
   return out;
 });
 
-/// A provider's wallet, created on its first message (plan Section 3).
+/// A provider's wallet, created on its first message (plan Section 3) as the wallet form would make it: its name,
+/// its kind and that kind's icon.
 Future<int> _providerWallet(AppDatabase db, Provider p) async {
   final existing =
       await (db.select(db.wallets)
@@ -146,7 +149,17 @@ Future<int> _providerWallet(AppDatabase db, Provider p) async {
             ..limit(1))
           .getSingleOrNull();
   if (existing != null) return existing.id;
-  return db.into(db.wallets).insert(WalletsCompanion.insert(name: p.name, provider: Value(p.key)));
+  final type = providerTypes[p.key];
+  return db
+      .into(db.wallets)
+      .insert(
+        WalletsCompanion.insert(
+          name: p.name,
+          provider: Value(p.key),
+          type: Value(type),
+          icon: Value(walletTypes[type]?.icon),
+        ),
+      );
 }
 
 // A payment can be texted and notified, and it is still one payment. The user's rule (Dec 6): the text is the record
@@ -436,7 +449,7 @@ Future<void> deleteTransfer(AppDatabase db, Tx row) => db.transaction(() async {
       await (db.delete(db.transactions)..where((o) => o.id.equals(t.id))).go();
     } else {
       final name = categoryName(t.direction, t.counterparty, merchants);
-      final back = name != 'Transfers' ? name : (t.direction == 'debit' ? 'Other' : 'Other income');
+      final back = name != 'Transfers' ? name : (t.direction == 'debit' ? 'Other' : 'Miscellaneous');
       await db.update(db.transactions).replace(t.copyWith(categoryId: ids[back] ?? ids['Other']!));
     }
   }

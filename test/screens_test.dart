@@ -251,7 +251,7 @@ void main() {
 
     await page(tester, 'Income');
     // 'Income' is the tab's pill too, above the list.
-    inOrder([find.text('Income').last, find.text('Salary'), find.text('Business'), find.text('Other income')]);
+    inOrder([find.text('Income').last, find.text('Salary'), find.text('Business'), find.text('Miscellaneous')]);
     expect(find.text('Transfers'), findsNothing);
     expect(find.text('Rent'), findsNothing);
     expect(find.text('Food'), findsNothing);
@@ -295,7 +295,7 @@ void main() {
         await spend('Bills', 25000);
         await spend('Transfers', 90000);
         await spend('Shopping', 50000, at: DateTime(now.year, now.month - 1, 15)); // last month
-        await spend('Other income', 200000, credit: true);
+        await spend('Miscellaneous', 200000, credit: true);
       });
       expect(find.text('Rs 1,000.00'), findsOneWidget); // the total
       expect(find.text('Food'), findsNWidgets(2)); // in the donut's legend and in its row
@@ -380,7 +380,7 @@ void main() {
       await show(tester, const AnalysisScreen(), () async {
         await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay'));
         await spend('Food', 75000);
-        await spend('Other income', 200000, credit: true);
+        await spend('Miscellaneous', 200000, credit: true);
       });
       await page(tester, 'Net flow');
       expect(find.text('+Rs 1,250.00'), findsOneWidget);
@@ -644,7 +644,7 @@ void main() {
       expect(await offered(tester), ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Other', 'Rent']);
 
       await type('Income');
-      expect(chosen(tester), 'Other income');
+      expect(chosen(tester), 'Miscellaneous');
       expect(await offered(tester), [
         'Salary',
         'Business',
@@ -653,7 +653,7 @@ void main() {
         'Refunds',
         'Rental',
         'Profit',
-        'Other income',
+        'Miscellaneous',
       ]);
 
       await tester.tap(find.byType(OutlinedButton).at(1)); // pick Salary
@@ -703,7 +703,7 @@ void main() {
         'Refunds',
         'Rental',
         'Profit',
-        'Other income',
+        'Miscellaneous',
       ]);
 
       await tester.tap(find.text('Save'));
@@ -866,7 +866,7 @@ void main() {
     ) async {
       await show(tester, const WalletsScreen(), () async {
         await d.addWallet('Savings', 'savings', 100000);
-        await entry(2, 'credit', 25000, 'Other income');
+        await entry(2, 'credit', 25000, 'Miscellaneous');
         await entry(2, 'debit', 5000, 'Food');
         await entry(2, 'debit', 99900, 'Transfers');
         await entry(2, 'debit', 7000, 'Food', at: DateTime(DateTime.now().year, DateTime.now().month - 1, 15));
@@ -919,7 +919,7 @@ void main() {
     testWidgets('Delete says how many transactions go with the wallet, and asks first', (tester) async {
       await show(tester, const WalletsScreen(), () async {
         await d.addWallet('Savings', 'savings', 0);
-        await entry(2, 'credit', 25000, 'Other income');
+        await entry(2, 'credit', 25000, 'Miscellaneous');
         await entry(2, 'debit', 5000, 'Food');
       });
       Future<void> ask() async {

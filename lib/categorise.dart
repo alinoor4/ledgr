@@ -19,5 +19,5 @@ String categoryName(String direction, String? counterparty, Map<String, String> 
   for (final e in _keywords.entries) {
     if (who.contains(e.key)) return e.value;
   }
-  return direction == 'credit' ? 'Other income' : 'Other';
+  return direction == 'credit' ? 'Miscellaneous' : 'Other';
 }

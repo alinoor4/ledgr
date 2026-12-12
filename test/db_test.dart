@@ -57,7 +57,7 @@ void main() {
       'Refunds',
       'Rental',
       'Profit',
-      'Other income',
+      'Miscellaneous',
     ]);
     expect(cats.singleWhere((c) => c.excludeFromTotals).name, 'Transfers');
     expect((await d.select(d.wallets).get()).single.name, 'Cash');
@@ -71,7 +71,7 @@ void main() {
         'Mobile': 'expense',
         'Transfers': 'both',
         'Other': 'expense',
-        for (final n in ['Salary', 'Business', 'Freelance', 'Gifts', 'Refunds', 'Rental', 'Profit', 'Other income'])
+        for (final n in ['Salary', 'Business', 'Freelance', 'Gifts', 'Refunds', 'Rental', 'Profit', 'Miscellaneous'])
           n: 'income',
       },
     );
@@ -85,14 +85,14 @@ void main() {
         c.name: (fitsDirection(c, 'debit'), fitsDirection(c, 'credit')),
     };
     expect(offered['Food'], (true, false));
-    expect(offered['Other income'], (false, true));
+    expect(offered['Miscellaneous'], (false, true));
     expect(offered['Bonus'], (false, true));
     expect(offered['Rent'], (true, false));
     expect(offered['Transfers'], (true, true));
   });
 
   test('balance counts transfers, totals do not', () async {
-    await add('credit', 200000, 'Other income');
+    await add('credit', 200000, 'Miscellaneous');
     await add('debit', 50050, 'Food');
     await add('debit', 30000, 'Transfers');
 
@@ -140,7 +140,7 @@ void main() {
             walletId: 1,
             direction: 'credit',
             amountMinor: 900,
-            categoryId: await categoryId('Other income'),
+            categoryId: await categoryId('Miscellaneous'),
             occurredAt: DateTime(2026, 12, 6),
             source: 'manual',
           ),
@@ -148,7 +148,7 @@ void main() {
     final rows = await d.watchTx().first;
     expect(
       [for (final r in rows) (r.tx.amountMinor, r.category.name, r.wallet.name)],
-      [(900, 'Other income', 'Cash'), (100, 'Food', 'Cash')],
+      [(900, 'Miscellaneous', 'Cash'), (100, 'Food', 'Cash')],
     );
   });
 
@@ -162,7 +162,7 @@ void main() {
   });
 
   test('a balance is what the wallet\'s latest message quoted; Cash adds up; any other wallet has none yet', () async {
-    await add('credit', 200000, 'Other income');
+    await add('credit', 200000, 'Miscellaneous');
     await add('debit', 50050, 'Food');
     final meezan = await d
         .into(d.wallets)
@@ -199,7 +199,7 @@ void main() {
               source: 'manual',
             ),
           );
-      await into('credit', 20000, 'Other income');
+      await into('credit', 20000, 'Miscellaneous');
       await into('debit', 5000, 'Food');
       await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'Friend')); // a sender's wallet: no provider
 
@@ -362,7 +362,7 @@ void main() {
         'PRAGMA user_version = 1',
       ]);
 
-      expect(await userVersion(old), 5);
+      expect(await userVersion(old), 6);
       expect(
         (await old.select(old.wallets).get()).map(
           (w) => (w.name, w.provider, w.openingBalanceMinor, w.lastBalanceMinor, w.icon),
@@ -406,15 +406,15 @@ void main() {
       'PRAGMA user_version = 2',
     ]);
 
-    expect(await userVersion(old), 5);
+    expect(await userVersion(old), 6);
     final types = {for (final c in await old.select(old.categories).get()) c.name: c.type};
-    expect(types.containsKey('Income'), isFalse); // Other income now (version 5)
+    expect(types.containsKey('Income'), isFalse); // Miscellaneous now (version 6)
     expect(
       {
-        for (final n in ['Food', 'Transfers', 'Other income', 'Other', 'Salary', 'Gifts', 'Rent']) n: types[n],
+        for (final n in ['Food', 'Transfers', 'Miscellaneous', 'Other', 'Salary', 'Gifts', 'Rent']) n: types[n],
       },
       {
-        'Food': 'expense', 'Transfers': 'both', 'Other income': 'income', 'Other': 'expense',
+        'Food': 'expense', 'Transfers': 'both', 'Miscellaneous': 'income', 'Other': 'expense',
         'Salary': 'income', // only ever took money in
         'Gifts': 'expense', // both ways, so the default
         'Rent': 'expense', // no history, so the default
@@ -460,7 +460,7 @@ void main() {
       }
 
       final old = opened([...v3Tables, ...v3Rows, 'PRAGMA user_version = 3']);
-      expect(await userVersion(old), 5);
+      expect(await userVersion(old), 6);
       final wallets = await old.select(old.wallets).get();
       expect(
         [for (final w in wallets) (w.name, w.icon, w.type, w.creditLimitMinor, w.notes, w.includeInNet)],
@@ -479,25 +479,39 @@ void main() {
     },
   );
 
-  test('version 5: Income becomes Other income with its rows, and the income categories are added once', () async {
-    final old = opened([
-      ...v3Tables,
-      ...v3Rows,
-      "INSERT INTO categories (name, icon, type) VALUES ('gifts', 'card_giftcard', 'expense')", // the user's own
-      'PRAGMA user_version = 3',
-    ]);
-    final cats = {for (final c in await old.select(old.categories).get()) c.name: (c.id, c.type, c.icon)};
-    expect(cats['Other income'], (2, 'income', 'category')); // the old Income: same id, so its rows stay
-    expect(cats.containsKey('Income'), isFalse);
-    expect(cats['gifts'], (3, 'expense', 'card_giftcard')); // kept as theirs: no second Gifts
-    expect(cats.containsKey('Gifts'), isFalse);
-    expect((await old.select(old.transactions).get()).last.categoryId, 2);
-    // the rest is a new ledger's, by name and type
-    final fresh = {for (final c in await d.select(d.categories).get()) c.name: c.type};
-    expect({for (final e in cats.entries) e.key: e.value.$2}..remove('gifts'), {...fresh}..remove('Gifts'));
-    expect(fresh.containsKey('Income'), isFalse);
-    await old.seedIncomeCategories(); // again: nothing changes
-    expect((await old.select(old.categories).get()).length, cats.length);
+  test(
+    'from version 3: Income becomes Miscellaneous with its rows, and the income categories are added once',
+    () async {
+      final old = opened([
+        ...v3Tables,
+        ...v3Rows,
+        "INSERT INTO categories (name, icon, type) VALUES ('gifts', 'card_giftcard', 'expense')", // the user's own
+        'PRAGMA user_version = 3',
+      ]);
+      final cats = {for (final c in await old.select(old.categories).get()) c.name: (c.id, c.type, c.icon)};
+      expect(cats['Miscellaneous'], (2, 'income', 'category')); // the old Income: same id, so its rows stay
+      expect(cats.containsKey('Income'), isFalse);
+      expect(cats['gifts'], (3, 'expense', 'card_giftcard')); // kept as theirs: no second Gifts
+      expect(cats.containsKey('Gifts'), isFalse);
+      expect((await old.select(old.transactions).get()).last.categoryId, 2);
+      // the rest is a new ledger's, by name and type
+      final fresh = {for (final c in await d.select(d.categories).get()) c.name: c.type};
+      expect({for (final e in cats.entries) e.key: e.value.$2}..remove('gifts'), {...fresh}..remove('Gifts'));
+      expect(fresh.containsKey('Income'), isFalse);
+      await old.seedIncomeCategories(); // again: nothing changes
+      expect((await old.select(old.categories).get()).length, cats.length);
+    },
+  );
+
+  test("version 6: version 5's Other income becomes Miscellaneous, the same category", () async {
+    final misc = await categoryId('Miscellaneous');
+    await d.customStatement("UPDATE categories SET name = 'Other income' WHERE id = ?", [misc]); // as version 5 left it
+    final before = (await d.select(d.categories).get()).length;
+    await d.seedIncomeCategories();
+    final after = await d.select(d.categories).get();
+    expect(after.singleWhere((c) => c.name == 'Miscellaneous').id, misc);
+    expect(after.where((c) => c.name == 'Other income'), isEmpty);
+    expect(after.length, before);
   });
 
   test('a backup LEDGR 3 wrote restores into version 4 as that ledger upgraded in place', () async {
@@ -616,11 +630,11 @@ void main() {
     final rows = await d.select(d.transactions).get();
     expect(
       {for (final t in rows) t.direction: t.categoryId},
-      {'credit': await categoryId('Other income'), 'debit': await categoryId('Other')},
+      {'credit': await categoryId('Miscellaneous'), 'debit': await categoryId('Other')},
     );
     expect(
       (await d.select(d.merchantCategories).get()).single.categoryId,
-      await categoryId('Other income'),
+      await categoryId('Miscellaneous'),
     ); // an income category's merchants
   });
 
@@ -636,7 +650,7 @@ void main() {
   test('the monthly series runs oldest first, keeps empty months and leaves out transfers and other months', () async {
     await add('debit', 100, 'Food', at: DateTime(2026, 9, 30, 23, 59)); // before the window
     await add('debit', 200, 'Food', at: DateTime(2026, 10)); // the window's first instant
-    await add('credit', 900, 'Other income', at: DateTime(2026, 12, 6));
+    await add('credit', 900, 'Miscellaneous', at: DateTime(2026, 12, 6));
     await add('debit', 50, 'Food', at: DateTime(2026, 12, 6));
     await add('debit', 30000, 'Transfers', at: DateTime(2026, 12, 6));
     final series = await d.watchMonthly(DateTime(2026, 12, 15), 3).first;

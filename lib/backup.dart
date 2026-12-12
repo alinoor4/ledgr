@@ -114,7 +114,7 @@ Future<void> restoreBackup(AppDatabase d, String path, String passphrase) => wit
           'INSERT INTO main.${t.actualTableName} ($columns) SELECT $columns FROM backup.${t.actualTableName}',
         );
       }
-      if (version < 5) await d.seedIncomeCategories(); // the one upgrade step that changes rows, not columns
+      if (version < 6) await d.seedIncomeCategories(); // the one upgrade step that changes rows, not columns
       if ((await d.customSelect('PRAGMA main.foreign_key_check').get()).isNotEmpty) {
         throw const BackupError('This backup is damaged. Your ledger is unchanged.');
       }

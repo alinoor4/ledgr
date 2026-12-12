@@ -177,7 +177,7 @@ class _EditFormState extends State<_EditForm> {
     _firstCategoryId = _categoryId;
   }
 
-  /// The user's own choice for this merchant, then the keywords, then Other (Other income for money in).
+  /// The user's own choice for this merchant, then the keywords, then Other (Miscellaneous for money in).
   int _suggestedCategory() {
     final name = categoryName(_debit ? 'debit' : 'credit', widget.draft?.counterparty, widget.merchants);
     return _categories.firstWhere((c) => c.name == name).id;
@@ -189,7 +189,7 @@ class _EditFormState extends State<_EditForm> {
     super.dispose();
   }
 
-  int _defaultCategory(bool debit) => _categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Other income')).id;
+  int _defaultCategory(bool debit) => _categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Miscellaneous')).id;
 
   String get _direction => _debit ? 'debit' : 'credit';
 

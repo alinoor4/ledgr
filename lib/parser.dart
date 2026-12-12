@@ -119,16 +119,9 @@ final providers = [
     // identify the payment: a TID alone repeats from day to day.
     ref: r'(?<ref>\d{1,2}-[a-z]{3}-\d{4}.*?tid:\d+)',
   ),
-  Provider(
-    'jazzcash',
-    'JazzCash',
-    ['JazzCash'],
-    [
-      // Only the two promos seen so far. Anything else from this sender that mentions an amount goes to review.
-      Template('jc.promo.open', 'ignore', r'^jazzcash account abhi open karein'),
-      Template('jc.promo.load', 'ignore', r'^jazzcash se load & bundle'),
-    ],
-  ),
+  // JazzCash's account texts come from 8558 (the user, Dec 12); none has been seen yet, so each one with an amount
+  // goes to review. The sender named "JazzCash" only sends promotions: it is on ignoredSenders.
+  Provider('jazzcash', 'JazzCash', ['8558'], []),
   Provider(
     'nayapay',
     'NayaPay',
@@ -203,7 +196,7 @@ final notifAppNames = () {
 /// Senders LEDGR never tracks: network promos and SIM-balance notices, and `7220`, a bank the user
 /// chose to skip. Known, so they never trigger the first-time prompt, and never read, so their text
 /// never reaches the app.
-const ignoredSenders = ['Jazz', 'JAZZ OFFER', '7220'];
+const ignoredSenders = ['Jazz', 'JAZZ OFFER', 'JazzCash', '7220'];
 
 Provider? providerFor(String sender) {
   for (final p in providers) {
