@@ -12,18 +12,18 @@ import androidx.core.app.NotificationCompat
 import java.util.Calendar
 
 /**
- * The daily reminder (Preferences): a notification at about 9 PM, with no figures in it. The ledger keeps the setting
- * and Dart calls set(); the copy kept here is for after a reboot, which drops every alarm.
- * shortcut: one fixed time and an inexact alarm, which Android may deliver late; add a time picker if anyone asks.
+ * The daily reminder (Preferences): a notification between 9 and 9:15 PM, with no figures in it. The ledger keeps the
+ * setting and Dart calls set(); the copy kept here is for after a reboot, which drops every alarm. Each ring arms the
+ * next one, because a repeating alarm may arrive almost a day late.
+ * shortcut: one fixed time, later if the phone is dozing, and a ring the phone swallows ends the chain until LEDGR is
+ * opened again; an exact alarm (one more permission) or a time picker if that matters.
  */
 class Reminder : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            set(context, prefs(context).getBoolean(ON, false))
-        } else {
-            show(context)
-        }
+        val on = prefs(context).getBoolean(ON, false)
+        if (on && intent.action != Intent.ACTION_BOOT_COMPLETED) show(context)
+        set(context, on)
     }
 
     private fun show(context: Context) {
@@ -53,7 +53,7 @@ class Reminder : BroadcastReceiver() {
 
         private fun prefs(context: Context) = context.getSharedPreferences("reminder", Context.MODE_PRIVATE)
 
-        /** Arms the alarm for the next 9 PM and every day after, or cancels it. */
+        /** Arms the alarm for the next 9 PM, or cancels it. */
         fun set(context: Context, on: Boolean) {
             prefs(context).edit().putBoolean(ON, on).apply()
             val alarms = context.getSystemService(AlarmManager::class.java)
@@ -70,7 +70,7 @@ class Reminder : BroadcastReceiver() {
                 set(Calendar.SECOND, 0)
                 if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
             }
-            alarms.setInexactRepeating(AlarmManager.RTC_WAKEUP, next.timeInMillis, AlarmManager.INTERVAL_DAY, ring)
+            alarms.setWindow(AlarmManager.RTC_WAKEUP, next.timeInMillis, AlarmManager.INTERVAL_FIFTEEN_MINUTES, ring)
         }
     }
 }
