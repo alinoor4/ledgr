@@ -57,4 +57,48 @@ void main() {
       'Rs N,NNN.NN sent to Ali Khan ac# NNNNNNNNNN on NN-Dec-NNNN, balance Rs N,NNN',
     );
   });
+  // Invented messages in the shapes Pakistani banks send. Whatever identifies someone goes; amounts and balances stay.
+  group('a sample shared for the corpus', () {
+    test('keeps amounts and balances, and hides every other number', () {
+      expect(
+        anonymise(
+          'PKR 1,250.50 sent from A/C ****4321 to IBAN PK36SCBL0000001123456702 on 05-Dec-26 12:40. '
+          'TID: 829301746. Bal: Rs.9,999.00. Call 042-111-222-333',
+        ),
+        'PKR 1,250.50 sent from A/C ****NNNN to IBAN PKNNSCBLNNNNNNNNNNNNNNNN on NN-Dec-NN NN:NN. '
+        'TID: NNNNNNNNN. Bal: Rs.9,999.00. Call NNN-NNN-NNN-NNN',
+      );
+      expect(anonymise('CNIC 35202-1234567-1 Rs500'), 'CNIC NNNNN-NNNNNNN-N Rs500');
+    });
+
+    test('hides names: the one the parser found, and any after to, from or Dear', () {
+      expect(
+        anonymise('Rs 500 received from Zara Ahmed. Thank you', names: ['zara ahmed']),
+        'Rs 500 received from NAME. Thank you',
+      );
+      expect(
+        anonymise('Dear AHMED RAZA, Rs 200 sent to Bilal Hussain via Raast'),
+        'Dear NAME, Rs 200 sent to NAME via Raast',
+      );
+      // initials, as Meezan and NayaPay write them
+      expect(
+        anonymise('PKR 750.00 sent to Z.ABBAS PK36MEZN01 as RAAST'),
+        'PKR 750.00 sent to NAME PKNNMEZNNN as RAAST',
+      );
+      expect(anonymise('Rs. 750 received from M. Usman Riaz. Enjoy'), 'Rs. 750 received from NAME. Enjoy');
+      expect(anonymise('Mail us at help.desk@bank.com.pk'), 'Mail us at EMAIL');
+    });
+
+    test('keeps the banks, wallets and the message\'s own words after to and from', () {
+      const s = 'Rs 300 sent from your JazzCash account to Meezan Bank account';
+      expect(anonymise(s), s);
+    });
+
+    test('hides a sender that is a phone number, and keeps short codes and names', () {
+      expect(anonymousSender('+923001234567'), 'PHONE');
+      expect(anonymousSender('03001234567'), 'PHONE');
+      expect(anonymousSender('8025'), '8025');
+      expect(anonymousSender('JazzCash'), 'JazzCash');
+    });
+  });
 }

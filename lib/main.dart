@@ -1,7 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle, rootBundle;
 
 import 'backup.dart';
 import 'db.dart';
@@ -24,13 +25,128 @@ import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 import 'widgets.dart';
 
-void main() => runApp(const LedgrApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(['Plus Jakarta Sans'], await rootBundle.loadString('assets/fonts/OFL.txt'));
+  });
+  // The saved look before the first frame, so a light theme doesn't start dark. A ledger that is slow or can't open
+  // doesn't hold the start: LedgrApp applies the settings when they come, and the screens report the error.
+  try {
+    _look(await db.watchPrefs().first.timeout(const Duration(seconds: 2)));
+  } catch (_) {}
+  runApp(const LedgrApp());
+}
 
-/// A group's small grey title in the drawer, as MyMoney's Management and Application.
+/// Sets the globals the screens read.
+void _look(Prefs p) {
+  showDecimals = p.decimals;
+  AppColors.light = switch (p.theme) {
+    'light' => true,
+    'system' => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light,
+    _ => false,
+  };
+}
+
+/// A group's small title in the drawer, as the reference's FINANCES and PREFERENCES & TOOLS.
 Widget _group(String title) => Padding(
-  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-  child: Text(title, style: mutedStyle),
+  padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
+  child: Text(
+    title.toUpperCase(),
+    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 1, color: AppColors.muted),
+  ),
 );
+
+/// A drawer row: icon and title.
+Widget _item(IconData icon, String title, VoidCallback onTap) =>
+    ListTile(leading: Icon(icon), title: Text(title), onTap: onTap);
+
+/// LEDGR in the reference's title style, one plain colour: deep indigo, or white in dark.
+class Wordmark extends StatelessWidget {
+  const Wordmark({super.key, this.size = 24});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    'LEDGR',
+    style: TextStyle(
+      fontSize: size,
+      fontWeight: FontWeight.w800,
+      letterSpacing: 1.5,
+      color: AppColors.light ? const Color(0xFF2E2A7E) : Colors.white,
+    ),
+  );
+}
+
+/// The five tabs: outline icons, the chosen one filled in indigo with a dot under its name.
+class _TabBar extends StatelessWidget {
+  const _TabBar(this.tab, this.onTap);
+  final int tab;
+  final ValueChanged<int> onTap;
+
+  static const _tabs = [
+    (Icons.receipt_long_outlined, Icons.receipt_long, 'Records'),
+    (Icons.insert_chart_outlined, Icons.insert_chart, 'Analysis'),
+    (Icons.savings_outlined, Icons.savings, 'Budgets'),
+    (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Wallets'),
+    (Icons.widgets_outlined, Icons.widgets, 'Categories'),
+  ];
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: AppColors.card,
+      border: Border(top: BorderSide(color: AppColors.border)),
+    ),
+    child: SafeArea(
+      top: false,
+      child: SizedBox(
+        height: 66,
+        child: Row(
+          children: [
+            for (final (i, (off, on, label)) in _tabs.indexed)
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: i == tab,
+                  child: InkWell(
+                    onTap: () => onTap(i),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(i == tab ? on : off, color: i == tab ? AppColors.accent : AppColors.muted),
+                        const SizedBox(height: 3),
+                        Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.fade,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: i == tab ? FontWeight.w700 : FontWeight.w600,
+                            color: i == tab ? AppColors.accent : AppColors.muted,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: i == tab ? AppColors.accent : Colors.transparent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
 
 /// The app, with the settings that change all of it applied. They live in the ledger, so a restore or a reset applies
 /// them too.
@@ -61,19 +177,17 @@ class _LedgrAppState extends State<LedgrApp> with WidgetsBindingObserver {
 
   @override
   void didChangePlatformBrightness() {
-    if (_prefs != null) _apply(_prefs!); // "System default" follows the phone
+    if (_prefs != null) _apply(_prefs!); // the theme "System" follows the phone
   }
 
   void _apply(Prefs p) {
     // Android's alarm is told of a change, and armed again at every launch (a force-stop drops it).
     if (p.reminder != (_prefs?.reminder ?? false)) scheduleReminder(p.reminder);
     _prefs = p;
-    showDecimals = p.decimals;
-    AppColors.light = switch (p.theme) {
-      'light' => true,
-      'system' => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light,
-      _ => false,
-    };
+    final before = (showDecimals, AppColors.light);
+    _look(p);
+    // main() applied the saved look already, and other settings redraw only what reads them: no whole-app redraw then
+    if (before == (showDecimals, AppColors.light)) return;
     // Screens read these as globals, so every widget builds again. Their state stays: the user is in Preferences.
     void redraw(Element e) {
       e.markNeedsBuild();
@@ -90,15 +204,20 @@ class _LedgrAppState extends State<LedgrApp> with WidgetsBindingObserver {
     theme: AppTheme.theme,
     builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
       // For the screens without an app bar (the lock, first run): status icons that show on the theme's background.
-      value: SystemUiOverlayStyle(statusBarIconBrightness: AppColors.light ? Brightness.dark : Brightness.light),
+      // Android's own bar at the bottom takes the tab bar's colour.
+      value: SystemUiOverlayStyle(
+        statusBarIconBrightness: AppColors.light ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor: AppColors.card,
+        systemNavigationBarIconBrightness: AppColors.light ? Brightness.dark : Brightness.light,
+      ),
       child: LockGate(child: child!), // above the Navigator, so it covers every screen
     ),
     home: const FirstRun(child: Home()),
   );
 }
 
-/// The five tabs, with Sync in the side drawer. IndexedStack keeps each tab alive, so a tab keeps its
-/// place when you switch. Pulling down on any of them runs the sync. Text shared to LEDGR from another
+/// The five tabs, with Sync in the side drawer. Only the open one is built; a tab keeps its scroll place
+/// when you switch back. Pulling down on any of them runs the sync. Text shared to LEDGR from another
 /// app (an emailed receipt) opens the add form with it.
 class Home extends StatefulWidget {
   const Home({super.key});
@@ -153,10 +272,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await openFromText(context, shared.text, subject: shared.subject, receipt: true);
   }
 
+  /// Closes the drawer, then opens [screen].
+  void _open(Widget screen) {
+    Navigator.pop(context);
+    Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text('LEDGR', style: AppTheme.heading.copyWith(letterSpacing: 2)),
+      title: const Wordmark(),
       actions: [
         IconButton(
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchScreen())),
@@ -174,83 +299,59 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 )
               : const SizedBox.shrink(),
         ),
+        const SizedBox(width: 4),
       ],
     ),
     drawer: Drawer(
       child: SafeArea(
         child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
+            const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Wordmark(size: 26)),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
-              child: Text('LEDGR', style: AppTheme.heading.copyWith(letterSpacing: 2)),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text('Automatic. Private.', style: mutedStyle),
             ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.settings_outlined),
-              title: const Text('Preferences'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const PreferencesScreen()));
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.sync),
-              title: const Text('Sync'),
-              onTap: () {
-                Navigator.pop(context); // close the drawer, then open the screen
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const SyncScreen()));
-              },
-            ),
+            _group('Tools'),
+            _item(Icons.tune, 'Preferences', () => _open(const PreferencesScreen())),
+            _item(Icons.sync, 'Sync', () => _open(const SyncScreen())),
             _group('Management'),
-            ListTile(
-              leading: const Icon(Icons.ios_share),
-              title: const Text('Export CSV'),
-              onTap: () {
-                Navigator.pop(context);
-                askExportCsv(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.settings_backup_restore),
-              title: const Text('Backup & Restore'),
-              onTap: () async {
-                Navigator.pop(context);
-                await askBackupRestore(context);
-                _sync(); // what arrived meanwhile, and after a restore the texts newer than the backup
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_forever_outlined),
-              title: const Text('Delete & Reset'),
-              onTap: () async {
-                Navigator.pop(context);
-                if (await askReset(context)) _sync(); // asks "Import the last 6 months?" again
-              },
-            ),
+            _item(Icons.ios_share, 'Export CSV', () {
+              Navigator.pop(context);
+              askExportCsv(context);
+            }),
+            _item(Icons.science_outlined, 'Share samples', () {
+              Navigator.pop(context);
+              askShareSamples(context);
+            }),
+            _item(Icons.settings_backup_restore, 'Backup & Restore', () async {
+              Navigator.pop(context);
+              await askBackupRestore(context);
+              _sync(); // what arrived meanwhile, and after a restore the texts newer than the backup
+            }),
+            _item(Icons.delete_forever_outlined, 'Delete & Reset', () async {
+              Navigator.pop(context);
+              if (await askReset(context)) _sync(); // asks "Import the last 6 months?" again
+            }),
             _group('Application'),
-            ListTile(
-              leading: const Icon(Icons.info_outline),
-              title: const Text('About'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AboutScreen()));
-              },
-            ),
+            _item(Icons.info_outline, 'About', () => _open(const AboutScreen())),
           ],
         ),
       ),
     ),
     body: RefreshIndicator(
       onRefresh: () => runSync(context),
-      child: IndexedStack(
-        index: _tab,
-        children: [
-          const RecordsScreen(),
-          const AnalysisScreen(),
-          const BudgetsScreen(),
-          const WalletsScreen(),
-          const CategoriesScreen(),
-        ],
+      // Only the open tab is built: kept alive, the other four held their charts and live queries in memory, and every
+      // sync's writes ran all their queries again. The key keeps each tab's scroll place apart.
+      child: KeyedSubtree(
+        key: PageStorageKey(_tab),
+        child: switch (_tab) {
+          0 => const RecordsScreen(),
+          1 => const AnalysisScreen(),
+          2 => const BudgetsScreen(),
+          3 => const WalletsScreen(),
+          _ => const CategoriesScreen(),
+        },
       ),
     ),
     floatingActionButton: switch (_tab) {
@@ -259,43 +360,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         tooltip: 'Add transaction',
         child: const Icon(Icons.add),
       ),
-      4 => FloatingActionButton(
-        onPressed: () => showCategoryDialog(context),
-        tooltip: 'Add category',
-        child: const Icon(Icons.add),
-      ),
       _ => null,
     },
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: _tab,
-      onDestinationSelected: (i) => setState(() => _tab = i),
-      destinations: const [
-        NavigationDestination(
-          icon: Icon(Icons.list_alt_outlined),
-          selectedIcon: Icon(Icons.list_alt),
-          label: 'Records',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.pie_chart_outline),
-          selectedIcon: Icon(Icons.pie_chart),
-          label: 'Analysis',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.calculate_outlined),
-          selectedIcon: Icon(Icons.calculate),
-          label: 'Budgets',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.account_balance_wallet_outlined),
-          selectedIcon: Icon(Icons.account_balance_wallet),
-          label: 'Wallets',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.category_outlined),
-          selectedIcon: Icon(Icons.category),
-          label: 'Categories',
-        ),
-      ],
-    ),
+    bottomNavigationBar: _TabBar(_tab, (i) => setState(() => _tab = i)),
   );
 }

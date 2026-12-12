@@ -72,72 +72,106 @@ void main() {
     await tester.runAsync(d.close);
   }
 
+  /// Taps [label] on the pills: a page of Analysis or Categories (Expense, Income, Net flow), or a form's choice.
+  Future<void> page(WidgetTester tester, String label) async {
+    await tester.tap(find.descendant(of: find.byWidgetPredicate((w) => w is PillTabs), matching: find.text(label)));
+    await settle(tester);
+  }
+
   testWidgets('a budget card is amber from 80% of its limit and coral over it', (tester) async {
     await show(tester, const BudgetsScreen(), () async {
       await spend('Food', 85000);
       await spend('Bills', 120000);
+      await spend('Transport', 30000); // no limit, so left out of the month's figures
       await d.setBudget(cat['Food']!, DateTime.now(), 100000);
       await d.setBudget(cat['Bills']!, DateTime.now(), 100000);
     });
 
     final bars = tester.widgetList<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
-    expect([for (final b in bars) b.color], [AppColors.warning, AppColors.expense]);
-    expect(find.text('Limit exceeded'), findsOneWidget);
-    expect(find.text('Rs 2,000.00'), findsOneWidget); // total budget
-    expect(find.text('Rs 2,050.00'), findsOneWidget); // spent in the budgeted categories
-    expect(find.text('SET BUDGET'), findsNWidgets(4)); // Transport, Shopping, Mobile, Other
+    expect([for (final b in bars) b.color], [AppColors.warningFill, AppColors.expenseFill]);
+    expect(find.text('Rs 150.00 left'), findsOneWidget); // Food
+    expect(find.text('Rs 200.00 over'), findsOneWidget); // Bills
+    // the two limits together, against only what went out of their own categories (Transport's too would make it 350)
+    expect(find.text('of Rs 2,000.00 budget'), findsOneWidget);
+    expect(find.text('Over budget by'), findsOneWidget);
+    expect(find.text('Rs 50.00'), findsOneWidget);
+    expect(find.text('Set budget'), findsNWidgets(4)); // Transport, Shopping, Mobile, Other
+    expect(find.text('Spent Rs 300.00'), findsOneWidget); // Transport
     await finish(tester);
   });
 
-  testWidgets('SET BUDGET refuses a zero and saves the amount typed', (tester) async {
+  testWidgets('Set budget refuses a zero and saves the amount typed', (tester) async {
     await show(tester, const BudgetsScreen(), () async {});
 
-    await tester.tap(find.text('SET BUDGET').first); // Food
+    await tester.tap(find.text('Set budget').first); // Food
     await settle(tester);
     await tester.enterText(find.byType(TextFormField), '0');
-    await tester.tap(find.text('SET'));
+    await tester.tap(find.text('Save'));
     await tester.pump();
     expect(find.text('The amount must be more than zero'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField), '1250.5');
-    await tester.tap(find.text('SET'));
+    await tester.tap(find.text('Save'));
     await settle(tester);
     final saved = await tester.runAsync(() => d.select(d.budgets).get());
     expect([for (final b in saved!) (b.categoryId, b.monthlyLimitMinor)], [(cat['Food'], 125050)]);
-    expect(find.text('Limit exceeded'), findsNothing);
-    expect(find.text('Rs 1,250.50'), findsWidgets); // its card and the total
+    expect(find.textContaining(' over'), findsNothing);
+    expect(find.text('Rs 1,250.50'), findsOneWidget); // what remains of the month's budget
     await finish(tester);
   });
 
-  testWidgets('a limit is for one month: the next month starts with none, and the dialog names its month', (tester) async {
+  testWidgets('a tap on a budget card changes its limit, or removes it', (tester) async {
+    await show(tester, const BudgetsScreen(), () async => d.setBudget(cat['Food']!, DateTime.now(), 100000));
+    await tester.tap(find.text('Food'));
+    await settle(tester);
+    expect(tester.widget<TextFormField>(find.byType(TextFormField)).controller!.text, '1000');
+    await tester.enterText(find.byType(TextFormField), '800');
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    expect(find.text('Rs 800.00 left'), findsOneWidget);
+
+    await tester.tap(find.text('Food'));
+    await settle(tester);
+    await tester.tap(find.text('Remove'));
+    await settle(tester);
+    expect(await tester.runAsync(() => d.select(d.budgets).get()), isEmpty);
+    expect(find.text('No budgets this month yet. Set one below.'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('a limit is for one month: the next month starts with none, and the dialog names its month', (
+    tester,
+  ) async {
     final now = DateTime.now();
     final next = DateTime(now.year, now.month + 1);
     await show(tester, const BudgetsScreen(), () async {
       await spend('Food', 85000);
       await d.setBudget(cat['Food']!, now, 100000);
     });
-    expect(find.text('SET BUDGET'), findsNWidgets(5)); // all but Food
+    expect(find.text('Set budget'), findsNWidgets(5)); // all but Food
 
     await tester.tap(find.byTooltip('Next month'));
     await settle(tester);
-    expect(find.text('No limits this month yet. Set one below.'), findsOneWidget);
-    expect(find.text('SET BUDGET'), findsNWidgets(6));
-    await tester.tap(find.text('SET BUDGET').first); // Food
+    expect(find.text('No budgets this month yet. Set one below.'), findsOneWidget);
+    expect(find.text('Set budget'), findsNWidgets(6));
+    await tester.tap(find.text('Set budget').first); // Food
     await settle(tester);
-    expect(find.text('Month: ${DateFormat('MMMM, yyyy').format(next)}'), findsOneWidget);
+    expect(find.text('Month: ${DateFormat('MMMM yyyy').format(next)}'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), '500');
-    await tester.tap(find.text('SET'));
+    await tester.tap(find.text('Save'));
     await settle(tester);
 
     final saved = await tester.runAsync(() => d.select(d.budgets).get());
     expect({for (final b in saved!) b.month: b.monthlyLimitMinor}, {monthKey(now): 100000, monthKey(next): 50000});
     await tester.tap(find.byTooltip('Previous month'));
     await settle(tester);
-    expect(find.text('Rs 1,000.00'), findsNWidgets(2)); // this month's limit, and the total budget
+    // this month's limit is back: on its card, and as the month's total
+    expect(find.text('Rs 850.00 of Rs 1,000.00'), findsOneWidget);
+    expect(find.text('of Rs 1,000.00 budget'), findsOneWidget);
     await finish(tester);
   });
 
-  testWidgets('the category dialog refuses a name in use, then saves the new name and icon', (tester) async {
+  testWidgets('the category form refuses a name in use, then saves the new name and icon', (tester) async {
     await show(tester, const CategoriesScreen(), () async => d.addCategory('Rent', 'home'));
 
     await tester.tap(find.byType(PopupMenuButton<String>));
@@ -145,17 +179,17 @@ void main() {
     await tester.tap(find.text('Edit'));
     await settle(tester);
     expect(find.text('Edit category'), findsOneWidget);
-    expect(find.byType(SegmentedButton<String>), findsNothing); // a category keeps the type it was added with
+    expect(find.byType(PillTabs<String>), findsNothing); // a category keeps the type it was added with
 
     await tester.enterText(find.byType(TextField), 'food'); // Food exists, and case does not matter
-    await tester.tap(find.text('SAVE'));
+    await tester.tap(find.text('Save'));
     await settle(tester);
     expect(find.text('"food" is already a category'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'Housing');
     await tester.tap(find.byTooltip('school'));
     await tester.pump();
-    await tester.tap(find.text('SAVE'));
+    await tester.tap(find.text('Save'));
     await settle(tester);
     expect(find.text('Edit category'), findsNothing);
     final rows = await tester.runAsync(() => d.select(d.categories).get());
@@ -170,48 +204,58 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('the add dialog saves the type chosen, expense unless the switch says income', (tester) async {
-    await show(
-      tester,
-      Builder(
-        builder: (context) => TextButton(onPressed: () => showCategoryDialog(context), child: const Text('ADD')),
-      ),
-      () async {},
-    );
-    Future<void> add(String name, {bool income = false}) async {
-      await tester.tap(find.text('ADD'));
+  testWidgets('Add category starts on the tab\'s type, and the screen moves to the type saved', (tester) async {
+    await show(tester, const CategoriesScreen(), () async {});
+    Future<void> add(String name, {String? type}) async {
+      await tester.tap(find.text('Add category'));
       await settle(tester);
-      expect(find.text('Add category'), findsOneWidget);
       await tester.enterText(find.byType(TextField), name);
-      if (income) await tester.tap(find.text('INCOME'));
-      await tester.pump();
-      await tester.tap(find.text('SAVE'));
+      if (type != null) await page(tester, type);
+      await tester.tap(find.text('Save'));
       await settle(tester);
     }
 
-    await add('Salary', income: true);
-    await add('Rent');
+    await add('Rent'); // from Expense, the first tab
+    await page(tester, 'Income');
+    await add('Salary');
+    expect(find.text('Salary'), findsOneWidget);
+    await add('Bonus', type: 'Expense'); // from Income, switched in the form
+    expect(find.text('Expense categories'), findsOneWidget);
+    expect(find.text('Bonus'), findsOneWidget);
     final rows = await tester.runAsync(() => d.select(d.categories).get());
-    expect({for (final c in rows!.skip(8)) c.name: c.type}, {'Salary': 'income', 'Rent': 'expense'});
+    expect(
+      {for (final c in rows!.skip(8)) c.name: c.type},
+      {'Rent': 'expense', 'Salary': 'income', 'Bonus': 'expense'},
+    );
     await finish(tester);
   });
 
-  testWidgets('Categories has an Income section, an Expense section and Transfers apart', (tester) async {
+  testWidgets('each tab lists its own categories, and Transfers is on neither (a transfer has no category)', (
+    tester,
+  ) async {
     await show(tester, const CategoriesScreen(), () async {
       await d.addCategory('Rent', 'home');
       await d.addCategory('Salary', 'work', type: 'income');
     });
-    final ys = [
-      for (final text in [
-        'Income categories', 'Income', 'Salary',
-        'Expense categories', 'Food', 'Other', 'Rent',
-        'Between your wallets', 'Transfers',
-        'Learned merchants',
-      ])
-        tester.getTopLeft(find.text(text)).dy,
-    ];
-    expect(ys, orderedEquals([...ys]..sort()), reason: 'in this order, top to bottom');
-    expect(ys.toSet(), hasLength(ys.length));
+    void inOrder(List<Finder> rows) {
+      final ys = [for (final f in rows) tester.getTopLeft(f).dy];
+      expect(ys, orderedEquals([...ys]..sort()), reason: 'in this order, top to bottom');
+      expect(ys.toSet(), hasLength(ys.length));
+    }
+
+    inOrder([
+      for (final name in ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Other', 'Rent']) find.text(name),
+      find.text('Learned merchants'),
+    ]);
+    expect(find.text('Salary'), findsNothing);
+    expect(find.text('Transfers'), findsNothing);
+
+    await page(tester, 'Income');
+    // 'Income' is the tab's pill too, above the list.
+    inOrder([find.text('Income').last, find.text('Salary'), find.text('Learned merchants')]);
+    expect(find.text('Transfers'), findsNothing);
+    expect(find.text('Rent'), findsNothing);
+    expect(find.text('Food'), findsNothing);
     await finish(tester);
   });
 
@@ -223,7 +267,7 @@ void main() {
           .insert(MerchantCategoriesCompanion.insert(merchant: 'careem', categoryId: cat['Transport']!));
     });
 
-    expect(find.text('Built in'), findsNWidgets(8));
+    expect(find.text('Built in'), findsNWidgets(6)); // the expense six
     expect(find.text('Rent'), findsOneWidget);
     expect(find.byType(PopupMenuButton<String>), findsOneWidget);
     expect(find.text('careem'), findsOneWidget);
@@ -233,13 +277,18 @@ void main() {
   group('analysis', () {
     final now = DateTime.now();
 
-    /// Opens the chart menu and picks [label].
-    Future<void> pick(WidgetTester tester, String label) async {
-      await tester.tap(find.byTooltip('Choose a chart'));
-      await settle(tester);
-      await tester.tap(find.text(label).last);
-      await settle(tester);
-    }
+    /// [text] on the flow line's axes (the month trend over it names months too).
+    Finder axis(String text) => find.descendant(of: find.byType(LineChart), matching: find.text(text));
+
+    test('the line under a total says how far it moved, and whether that is good news', () {
+      expect(comparison(916, 1000, debit: true, against: 'November'), (text: '−8.4% vs November', good: true));
+      expect(comparison(1084, 1000, debit: true, against: 'November'), (text: '+8.4% vs November', good: false));
+      expect(comparison(1084, 1000, debit: false, against: 'November'), (text: '+8.4% vs November', good: true));
+      expect(comparison(0, 500, debit: false, against: 'November'), (text: '−100.0% vs November', good: false));
+      expect(comparison(10001, 10000, debit: true, against: 'November'), (text: 'No change vs November', good: null));
+      expect(comparison(500, 0, debit: true, against: 'November'), isNull); // nothing to measure against
+      expect(comparison(0, 0, debit: true, against: 'November'), isNull);
+    });
 
     testWidgets('the overviews show this month by category, without Transfers', (tester) async {
       await show(tester, const AnalysisScreen(), () async {
@@ -249,16 +298,33 @@ void main() {
         await spend('Shopping', 50000, at: DateTime(now.year, now.month - 1, 15)); // last month
         await spend('Income', 200000, credit: true);
       });
-      expect(find.text('EXPENSE OVERVIEW'), findsOneWidget);
+      expect(find.text('Rs 1,000.00'), findsOneWidget); // the total
       expect(find.text('Food'), findsNWidgets(2)); // in the donut's legend and in its row
-      expect(find.text('75.00%'), findsOneWidget);
-      expect(find.text('25.00%'), findsOneWidget);
+      expect(find.text('75.0%'), findsOneWidget);
+      expect(find.text('25.0%'), findsOneWidget);
       expect(find.text('Transfers'), findsNothing);
       expect(find.text('Shopping'), findsNothing);
 
-      await pick(tester, 'Income overview');
+      await page(tester, 'Income');
       expect(find.text('+Rs 2,000.00'), findsOneWidget);
-      expect(find.text('100.00%'), findsOneWidget);
+      expect(find.text('100.0%'), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets('the total is set against the same days of the month before', (tester) async {
+      final month = Period.of(PeriodKind.month, now);
+      final name = DateFormat.MMMM().format(month.shift(-1).start);
+      await show(tester, const AnalysisScreen(), () async {
+        await spend('Food', 75000, at: DateTime(now.year, now.month, 1, 10));
+        await spend('Food', 50000, at: DateTime(now.year, now.month - 1, 1, 10));
+      });
+      // all of the month before on the last day of a month at least as long
+      final against = month.previous(now).partial ? 'the same days of $name' : name;
+      expect(find.text('+50.0% vs $against'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Next month'));
+      await settle(tester);
+      expect(find.textContaining(' vs '), findsNothing); // nothing has happened in it yet
       await finish(tester);
     });
 
@@ -268,10 +334,9 @@ void main() {
         await spend('Food', 75000, at: DateTime(now.year, now.month, 1, 10));
         await spend('Bills', 1200000, at: DateTime(now.year, now.month, 1, 12));
       });
-      await pick(tester, 'Expense flow');
       expect(find.text('-12.8K'), findsOneWidget); // Rs 12,750 on the 1st
       for (final day in [1, 7, 14, 21, 28]) {
-        expect(find.text('${DateFormat.MMM().format(now)} $day'), findsOneWidget, reason: 'axis label for day $day');
+        expect(axis('${DateFormat.MMM().format(now)} $day'), findsOneWidget, reason: 'axis label for day $day');
       }
       expect(find.bySemanticsLabel(RegExp(r', spent Rs 12,750\.00$')), findsOneWidget);
       semantics.dispose();
@@ -289,7 +354,7 @@ void main() {
       await tester.tapAt(onFood);
       await settle(tester);
       expect(find.text('Expenses'), findsNothing);
-      expect(find.text('75.00%'), findsNWidgets(2)); // its row, and the middle
+      expect(find.text('75.0%'), findsNWidgets(2)); // its row, and the middle
       expect(find.text('Food'), findsNWidgets(3)); // the legend, its row, and the middle
 
       await tester.tapAt(onFood);
@@ -303,7 +368,6 @@ void main() {
         await spend('Food', 75000, at: DateTime(now.year, now.month, 1, 10));
         await spend('Bills', 1200000, at: DateTime(now.year, now.month, 1, 12));
       });
-      await pick(tester, 'Expense flow');
       final data = tester.widget<LineChart>(find.byType(LineChart)).data;
       final first = data.lineBarsData.single.spots.first; // the 1st
       final items = data.lineTouchData.touchTooltipData.getTooltipItems([
@@ -313,23 +377,26 @@ void main() {
       await finish(tester);
     });
 
-    testWidgets('account analysis gives every wallet what went out and what came in', (tester) async {
+    testWidgets('Net flow gives what was kept, and every wallet what went out and what came in', (tester) async {
       await show(tester, const AnalysisScreen(), () async {
         await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay'));
         await spend('Food', 75000);
         await spend('Income', 200000, credit: true);
       });
-      await pick(tester, 'Account analysis');
-      expect(find.text('-Rs 750.00'), findsOneWidget); // Cash
-      expect(find.text('+Rs 2,000.00'), findsOneWidget);
-      expect(find.text('-Rs 0.00'), findsOneWidget); // NayaPay
-      expect(find.text('+Rs 0.00'), findsOneWidget);
+      await page(tester, 'Net flow');
+      expect(find.text('+Rs 1,250.00'), findsOneWidget);
+      // the months over the wallets have the same figures, so only the wallets' own are counted
+      Finder pill(String text) => find.descendant(of: find.byType(SpentReceived), matching: find.text(text));
+      expect(pill('-Rs 750.00'), findsOneWidget); // Cash
+      expect(pill('+Rs 2,000.00'), findsOneWidget);
+      expect(pill('-Rs 0.00'), findsOneWidget); // NayaPay
+      expect(pill('+Rs 0.00'), findsOneWidget);
       await finish(tester);
     });
 
     testWidgets('Last 6 months shows the six months up to the one shown', (tester) async {
       await show(tester, const AnalysisScreen(), () async => spend('Food', 100000));
-      await pick(tester, 'Last 6 months');
+      await page(tester, 'Net flow');
       for (var i = 0; i < 6; i++) {
         expect(find.text(DateFormat.MMM().format(DateTime(now.year, now.month - i))), findsOneWidget);
       }
@@ -337,7 +404,7 @@ void main() {
     });
 
     group('periods', () {
-      /// Opens the funnel and picks a length.
+      /// Opens the lengths on the period's name and picks one.
       Future<void> length(WidgetTester tester, String label) async {
         await tester.tap(find.byTooltip('Period'));
         await settle(tester);
@@ -357,7 +424,7 @@ void main() {
           await spend('Bills', 25000, at: DateTime(now.year, now.month - 2, 10)); // the first of the three months
           await spend('Shopping', 50000, at: DateTime(now.year, now.month - 3, 10)); // the month before them
         });
-        expect(find.text('Rs 750.00'), findsOneWidget); // EXPENSE, for the month to begin with
+        expect(find.text('Rs 750.00'), findsOneWidget); // the total, for the month to begin with
 
         await length(tester, '3 months');
         expect(find.text(three.label), findsOneWidget);
@@ -379,11 +446,10 @@ void main() {
           await spend('Bills', 25000, at: morning(week.shift(-1).day(2))); // the Tuesday before
         });
         await length(tester, 'Week');
-        await pick(tester, 'Expense flow');
-        expect(find.text(week.label), findsNWidgets(2)); // the bar, and the calendar's heading
+        expect(find.text(week.label), findsOneWidget); // the bar
         expect(tester.widget<Table>(find.byType(Table)).children, hasLength(2)); // Sun…Sat, then the week
         for (final x in [0, 3, 6]) {
-          expect(find.text(DateFormat('MMM d').format(week.day(x))), findsOneWidget, reason: 'axis label for day $x');
+          expect(axis(DateFormat('MMM d').format(week.day(x))), findsOneWidget, reason: 'axis label for day $x');
         }
         expect(find.bySemanticsLabel('${DateFormat.MMMd().format(week.day(2))}, spent Rs 750.00'), findsOneWidget);
         expect(find.bySemanticsLabel(RegExp(r', spent Rs 250\.00$')), findsNothing); // last week's
@@ -397,14 +463,13 @@ void main() {
           await spend('Bills', 25000, at: DateTime(now.year, now.month, 3));
         });
         await length(tester, '3 months');
-        await pick(tester, 'Expense flow');
         for (var i = 0; i < 3; i++) {
           final month = DateTime(now.year, now.month - i);
-          expect(find.text(DateFormat.MMM().format(month)), findsOneWidget, reason: 'axis label for $month');
-          expect(find.text(DateFormat('MMMM, y').format(month)), findsOneWidget, reason: 'the total for $month');
+          expect(axis(DateFormat.MMM().format(month)), findsOneWidget, reason: 'axis label for $month');
+          expect(find.text(DateFormat('MMMM y').format(month)), findsOneWidget, reason: 'the total for $month');
         }
         Finder total(int back, String amount) => find.descendant(
-          of: find.widgetWithText(Row, DateFormat('MMMM, y').format(DateTime(now.year, now.month - back))),
+          of: find.widgetWithText(Row, DateFormat('MMMM y').format(DateTime(now.year, now.month - back))),
           matching: find.text(amount),
         );
         expect(total(2, '-Rs 750.00'), findsOneWidget);
@@ -416,14 +481,13 @@ void main() {
       testWidgets('a year names every other month on the axis and totals all twelve', (tester) async {
         await show(tester, const AnalysisScreen(), () async => spend('Food', 75000));
         await length(tester, 'Year');
-        await pick(tester, 'Expense flow');
-        expect(find.text('${now.year}'), findsNWidgets(2)); // the bar, and the list's heading
+        expect(find.text('${now.year}'), findsOneWidget); // the bar
         for (var m = 1; m <= 12; m++) {
           final month = DateTime(now.year, m);
-          expect(find.text(DateFormat('MMMM, y').format(month)), findsOneWidget, reason: 'the total for $month');
-          expect(find.text(DateFormat.MMM().format(month)), m.isOdd ? findsOneWidget : findsNothing, reason: 'axis $m');
+          expect(find.text(DateFormat('MMMM y').format(month)), findsOneWidget, reason: 'the total for $month');
+          expect(axis(DateFormat.MMM().format(month)), m.isOdd ? findsOneWidget : findsNothing, reason: 'axis $m');
         }
-        final thisMonth = find.widgetWithText(Row, DateFormat('MMMM, y').format(now)); // where Food was spent
+        final thisMonth = find.widgetWithText(Row, DateFormat('MMMM y').format(now)); // where Food was spent
         expect(find.descendant(of: thisMonth, matching: find.text('-Rs 750.00')), findsOneWidget);
         await finish(tester);
       });
@@ -431,7 +495,7 @@ void main() {
       testWidgets('Last 6 months ends with the last month of the period', (tester) async {
         await show(tester, const AnalysisScreen(), () async => spend('Food', 100000));
         await length(tester, 'Year');
-        await pick(tester, 'Last 6 months');
+        await page(tester, 'Net flow');
         for (var m = 1; m <= 12; m++) {
           expect(
             find.text(DateFormat.MMM().format(DateTime(now.year, m))),
@@ -448,7 +512,7 @@ void main() {
         expect(find.text('No spending in ${DateFormat.MMMM().format(now)}.'), findsOneWidget);
         await length(tester, 'Week');
         expect(find.text('No spending in ${week.label}.'), findsOneWidget);
-        await pick(tester, 'Income flow');
+        await page(tester, 'Income');
         expect(find.text('No income in ${week.label}.'), findsOneWidget);
         await finish(tester);
       });
@@ -456,7 +520,7 @@ void main() {
   });
 
   group('the add form', () {
-    /// Opens [screen] from a button, as the app does, so SAVE has somewhere to go back to.
+    /// Opens [screen] from a button, as the app does, so Save has somewhere to go back to.
     Widget opener(Widget Function() screen) => Builder(
       builder: (context) => TextButton(
         onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => screen())),
@@ -464,9 +528,11 @@ void main() {
       ),
     );
 
-    List<bool> enabled(WidgetTester tester) => [
-      for (final s in tester.widget<SegmentedButton<String>>(find.byType(SegmentedButton<String>)).segments) s.enabled,
-    ];
+    /// Expense, Income, Transfer: which can be picked.
+    List<bool> enabled(WidgetTester tester) {
+      final pills = tester.widget<PillTabs<String>>(find.byType(PillTabs<String>));
+      return [for (final (v, _) in pills.items) !pills.disabled.contains(v)];
+    }
 
     testWidgets('the keypad works a sum out, and a transfer needs both wallets', (tester) async {
       await show(tester, opener(() => const EditScreen()), () async {
@@ -483,16 +549,16 @@ void main() {
       await tester.pump();
       expect(find.text('400'), findsOneWidget);
 
-      await tester.tap(find.text('TRANSFER'));
+      await tester.tap(find.text('Transfer'));
       await tester.pump();
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await settle(tester);
       expect(find.text('Pick the two wallets the money moved between'), findsOneWidget);
       await tester.tap(find.text('To').last); // the button under its label
       await settle(tester);
       await tester.tap(find.text('NayaPay'));
       await settle(tester);
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await settle(tester);
 
       expect(find.text('OPEN'), findsOneWidget);
@@ -513,13 +579,14 @@ void main() {
       });
       expect(find.byType(TransactionTile), findsOneWidget);
       expect(find.text('NayaPay → Cash'), findsOneWidget);
-      expect(find.text('Rs 500.00'), findsOneWidget); // unsigned: money moved, not spent
+      // unsigned: money moved, not spent
+      expect(find.descendant(of: find.byType(TransactionTile), matching: find.text('Rs 500.00')), findsOneWidget);
       await finish(tester);
     });
 
     testWidgets('a review item can\'t be a transfer until it is saved', (tester) async {
       await show(tester, const EditScreen(draft: Draft(amountMinor: 50000, sourceRef: 'r1')), () async {});
-      expect(enabled(tester), [true, true, false]); // INCOME, EXPENSE, TRANSFER
+      expect(enabled(tester), [true, true, false]); // Expense, Income, Transfer
       await finish(tester);
     });
 
@@ -543,16 +610,20 @@ void main() {
       await finish(tester);
     });
 
-    /// The Category button is the second outlined button on the form (Account is the first, then the keypad's).
-    String? chosen(WidgetTester tester) => tester
-        .widget<Text>(find.descendant(of: find.byType(OutlinedButton).at(1), matching: find.byType(Text)))
-        .data;
+    /// The Category field is the second outlined button on the form (Account is the first).
+    String? chosen(WidgetTester tester) =>
+        tester.widget<Text>(find.descendant(of: find.byType(OutlinedButton).at(1), matching: find.byType(Text))).data;
 
     /// Opens the category sheet, reads the names on it, and closes it again by tapping outside.
     Future<List<String?>> offered(WidgetTester tester) async {
       await tester.tap(find.byType(OutlinedButton).at(1));
       await settle(tester);
-      final names = [for (final t in tester.widgetList<ListTile>(find.byType(ListTile))) (t.title! as Text).data];
+      final names = [
+        for (final t in tester.widgetList<Text>(
+          find.descendant(of: find.byType(GridView), matching: find.byType(Text)),
+        ))
+          t.data,
+      ];
       await tester.tapAt(const Offset(10, 10));
       await settle(tester);
       return names;
@@ -573,26 +644,39 @@ void main() {
       }
 
       expect(chosen(tester), 'Other');
-      expect(await offered(tester), ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Transfers', 'Other', 'Rent']);
+      // Transfers is no category to pick: Transfer at the top makes one.
+      expect(await offered(tester), ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Other', 'Rent']);
 
-      await type('INCOME');
+      await type('Income');
       expect(chosen(tester), 'Income');
-      expect(await offered(tester), ['Transfers', 'Income', 'Salary']);
+      expect(await offered(tester), ['Income', 'Salary']);
 
       await tester.tap(find.byType(OutlinedButton).at(1)); // pick Salary
       await settle(tester);
       await tester.tap(find.text('Salary'));
       await settle(tester);
       expect(chosen(tester), 'Salary');
-      await type('EXPENSE'); // an income category doesn't suit an expense
+      await type('Expense'); // an income category doesn't suit an expense
       expect(chosen(tester), 'Other');
+      await finish(tester);
+    });
 
-      await tester.tap(find.byType(OutlinedButton).at(1)); // Transfers suits both, so it stays
+    testWidgets('Add new category in the picker opens the form on the type, and picks what it saves', (tester) async {
+      await show(tester, opener(() => const EditScreen()), () async {});
+      await tester.tap(find.text('OPEN'));
       await settle(tester);
-      await tester.tap(find.text('Transfers'));
+      await tester.tap(find.text('Income'));
+      await tester.pump();
+      await tester.tap(find.byType(OutlinedButton).at(1));
       await settle(tester);
-      await type('INCOME');
-      expect(chosen(tester), 'Transfers');
+      await tester.tap(find.text('Add new category'));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField), 'Freelance');
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(chosen(tester), 'Freelance');
+      final added = (await tester.runAsync(() => d.select(d.categories).get()))!.last;
+      expect((added.name, added.type), ('Freelance', 'income'));
       await finish(tester);
     });
 
@@ -605,9 +689,9 @@ void main() {
       await tester.tap(find.text('OPEN'));
       await settle(tester);
       expect(chosen(tester), 'Other');
-      expect(await offered(tester), ['Transfers', 'Income', 'Other']);
+      expect(await offered(tester), ['Income', 'Other']);
 
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await settle(tester);
       final saved = (await tester.runAsync(() => d.select(d.transactions).get()))!.single;
       expect((saved.direction, saved.categoryId), ('credit', cat['Other']));
@@ -635,40 +719,134 @@ void main() {
       await settle(tester);
     }
 
-    testWidgets('ADD NEW WALLET takes an initial amount, a name and an icon, and refuses a bad one', (tester) async {
-      await show(tester, const WalletsScreen(), () async {});
-      await tester.tap(find.text('ADD NEW WALLET'));
-      await settle(tester);
-      expect(find.text('Add new wallet'), findsOneWidget);
-      expect(find.text('Not counted in any month\'s expense or income'), findsOneWidget);
+    /// [f] inside the card of the wallet named [wallet].
+    Finder inCard(String wallet, Finder f) => find.descendant(
+      of: find.ancestor(of: find.text(wallet), matching: find.byType(InkWell)).first,
+      matching: f,
+    );
 
-      await tester.tap(find.text('SAVE'));
+    Future<void> save(WidgetTester tester) async {
+      await tester.tap(find.text('Save'));
       await settle(tester);
+    }
+
+    testWidgets('Add wallet takes an initial amount, a name and a type, and refuses a bad one', (tester) async {
+      await show(tester, const WalletsScreen(), () async {});
+      await tester.tap(find.text('Add wallet'));
+      await settle(tester);
+      expect(find.widgetWithText(AppBar, 'Add wallet'), findsOneWidget);
+      expect(find.text('Not counted in any month\'s expense or income'), findsOneWidget);
+      expect(find.text('Credit limit (optional)'), findsNothing); // a card's only
+
+      await save(tester);
       expect(find.text('Enter a name'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'Name'), 'cash'); // Cash exists, and case does not matter
-      await tester.tap(find.text('SAVE'));
-      await settle(tester);
+      await save(tester);
       expect(find.text('"cash" is already a wallet'), findsOneWidget);
 
-      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Savings');
+      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Jar');
       await tester.enterText(find.widgetWithText(TextField, 'Initial amount'), '12.345');
-      await tester.tap(find.text('SAVE'));
-      await settle(tester);
+      await save(tester);
       expect(find.text('Enter an amount like 250 or 250.50'), findsOneWidget);
 
       await tester.enterText(find.widgetWithText(TextField, 'Initial amount'), '1500');
-      await tester.tap(find.byTooltip('savings'));
+      await tester.enterText(find.widgetWithText(TextField, 'Notes (optional)'), '  Under the bed  ');
+      await tester.tap(find.text('Savings')); // the type picks its icon too
       await tester.pump();
-      await tester.tap(find.text('SAVE'));
-      await settle(tester);
-      expect(find.text('Add new wallet'), findsNothing);
+      await save(tester);
+      expect(find.widgetWithText(AppBar, 'Add wallet'), findsNothing);
       final saved = (await tester.runAsync(() => d.select(d.wallets).get()))!.last;
-      expect((saved.name, saved.provider, saved.icon, saved.openingBalanceMinor), ('Savings', 'manual', 'savings', 150000));
-      expect(find.text('Balance: Rs 1,500.00'), findsOneWidget);
+      expect(
+        (
+          saved.name,
+          saved.provider,
+          saved.icon,
+          saved.openingBalanceMinor,
+          saved.type,
+          saved.notes,
+          saved.includeInNet,
+        ),
+        ('Jar', 'manual', 'savings', 150000, 'savings', 'Under the bed', true),
+      );
+      expect(inCard('Jar', find.text('Rs 1,500.00')), findsOneWidget);
+      expect(inCard('Jar', find.text('Savings')), findsOneWidget);
       await finish(tester);
     });
 
-    testWidgets('a card shows the balance and the month\'s spending and income, and Transfers move only the balance', (
+    testWidgets("a credit card's amount owed is kept below zero, its limit shows what is left, and it can stay out of "
+        'the net balance', (tester) async {
+      await show(tester, const WalletsScreen(), () async {});
+      await tester.tap(find.text('Add wallet'));
+      await settle(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Visa');
+      await tester.tap(find.text('Credit card'));
+      await tester.pump();
+      expect(find.text('Initial amount'), findsNothing);
+      await tester.enterText(find.widgetWithText(TextField, 'Amount owed'), '12500');
+      await tester.enterText(find.widgetWithText(TextField, 'Credit limit (optional)'), '50000');
+      await tester.tap(find.text('Include in net balance'));
+      await tester.pump();
+      await save(tester);
+
+      final visa = (await tester.runAsync(() => d.select(d.wallets).get()))!.last;
+      expect(
+        (visa.type, visa.icon, visa.openingBalanceMinor, visa.creditLimitMinor, visa.includeInNet),
+        ('card', 'credit_card', -1250000, 5000000, false),
+      );
+      expect(find.text('Credit card · Rs 37,500.00 available · Not in net balance'), findsOneWidget);
+      // On its card only: the net balance over the list leaves it out.
+      expect(find.text('-Rs 12,500.00'), findsOneWidget);
+
+      await tester.tap(find.byType(PopupMenuButton<String>).last);
+      await settle(tester);
+      await tester.tap(find.text('Edit'));
+      await settle(tester);
+      expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Amount owed')).controller!.text, '12500');
+      expect(
+        tester.widget<TextField>(find.widgetWithText(TextField, 'Credit limit (optional)')).controller!.text,
+        '50000',
+      );
+      await finish(tester);
+    });
+
+    testWidgets('a wallet made a credit card keeps the number shown, as what it owes, and loses its limit going back', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        const WalletsScreen(),
+        () async => d.addWallet('Jar', 'account_balance', 150000, type: 'bank'),
+      );
+      Future<void> editAs(String type) async {
+        await tester.tap(find.byType(PopupMenuButton<String>).last); // Jar's, after Cash's
+        await settle(tester);
+        await tester.tap(find.text('Edit'));
+        await settle(tester);
+        await tester.tap(find.text(type));
+        await tester.pump();
+      }
+
+      Future<(int, int?, String?)> jar() async {
+        final w = (await tester.runAsync(() => d.select(d.wallets).get()))!.last;
+        return (w.openingBalanceMinor, w.creditLimitMinor, w.type);
+      }
+
+      await editAs('Credit card');
+      // What the label says is what is saved: the same 1500, now owed.
+      expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Amount owed')).controller!.text, '1500');
+      await tester.enterText(find.widgetWithText(TextField, 'Credit limit (optional)'), '5000');
+      await save(tester);
+      expect(await jar(), (-150000, 500000, 'card'));
+
+      await editAs('Bank');
+      expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Initial amount')).controller!.text, '1500');
+      expect(find.text('Credit limit (optional)'), findsNothing);
+      await save(tester);
+      expect(await jar(), (150000, null, 'bank'));
+      await finish(tester);
+    });
+
+    testWidgets('a card shows the balance, with transfers and earlier months in it, or that there is none yet', (
       tester,
     ) async {
       await show(tester, const WalletsScreen(), () async {
@@ -677,12 +855,12 @@ void main() {
         await entry(2, 'debit', 5000, 'Food');
         await entry(2, 'debit', 99900, 'Transfers');
         await entry(2, 'debit', 7000, 'Food', at: DateTime(DateTime.now().year, DateTime.now().month - 1, 15));
+        await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'Meezan', provider: const Value('meezan')));
       });
-      expect(find.text('Balance: Rs 131.00'), findsOneWidget); // 1,000.00 + 250.00 - 50.00 - 999.00 - 70.00
-      expect(find.text('-Rs 50.00'), findsOneWidget); // this month, without the transfer
-      expect(find.text('+Rs 250.00'), findsOneWidget);
-      expect(find.text('This month:'), findsNWidgets(2)); // Cash has the row too, with nothing in it
-      expect(find.text('Balance: Rs 0.00'), findsOneWidget); // Cash
+      expect(inCard('Savings', find.text('Rs 131.00')), findsOneWidget); // 1,000.00 + 250.00 - 50.00 - 999.00 - 70.00
+      expect(inCard('Cash', find.text('Rs 0.00')), findsOneWidget);
+      expect(inCard('Meezan', find.text('No balance yet')), findsOneWidget); // no message has quoted one
+      expect(inCard('Meezan', find.text('Bank')), findsOneWidget); // its provider's kind
       await finish(tester);
     });
 
@@ -707,9 +885,9 @@ void main() {
       await openMenu(tester, 2); // Meezan
       await tester.tap(find.text('Edit'));
       await settle(tester);
-      expect(find.text('Edit wallet'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Edit wallet'), findsOneWidget);
       expect(find.text('Initial amount'), findsNothing);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.byType(CloseButton));
       await settle(tester);
 
       await openMenu(tester, 1); // Savings
@@ -717,8 +895,7 @@ void main() {
       await settle(tester);
       expect(find.text('Initial amount'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Emergency');
-      await tester.tap(find.text('SAVE'));
-      await settle(tester);
+      await save(tester);
       expect(find.text('Emergency'), findsOneWidget);
       expect(find.text('Savings'), findsNothing);
       await finish(tester);
@@ -739,12 +916,12 @@ void main() {
       await ask();
       expect(find.text('Delete "Savings"?'), findsOneWidget);
       expect(find.textContaining('2 transactions in it will be deleted too'), findsOneWidget);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await settle(tester);
       expect(await tester.runAsync(() => d.select(d.wallets).get()), hasLength(2));
 
       await ask();
-      await tester.tap(find.text('DELETE'));
+      await tester.tap(find.text('Delete'));
       await settle(tester);
       expect((await tester.runAsync(() => d.select(d.wallets).get()))!.map((w) => w.name), ['Cash']);
       expect(await tester.runAsync(() => d.select(d.transactions).get()), isEmpty);

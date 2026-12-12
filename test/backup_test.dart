@@ -161,6 +161,8 @@ void main() {
       await expectLater(restoreBackup(d, other.path, passphrase), backupError(tryAgain: true));
       await sql('old', ['PRAGMA old.user_version = 2']);
       await expectLater(restoreBackup(d, path, passphrase), backupError(says: 'schema 2'));
+      await sql('newer', ['PRAGMA newer.user_version = ${d.schemaVersion + 1}']);
+      await expectLater(restoreBackup(d, path, passphrase), backupError(says: 'from a newer LEDGR'));
 
       expect(await dump(), now);
       final open = await d.customSelect('PRAGMA database_list').get();
@@ -443,12 +445,12 @@ void main() {
       }
 
       await pickAndOpen();
-      await tap(tester, 'CANCEL');
+      await tap(tester, 'Cancel');
       expect(await transactions(tester), 0);
       expect(File(picked!).existsSync(), false); // the copy of the picked file goes either way
 
       await pickAndOpen();
-      await tap(tester, 'RESTORE');
+      await tap(tester, 'Restore');
       expect(await transactions(tester), 2);
       expect(find.text('Your backup is restored.'), findsOneWidget);
       expect(File(picked!).existsSync(), false);
@@ -477,7 +479,7 @@ void main() {
 
       await tester.enterText(find.byType(TextField), passphrase);
       await tap(tester, 'OK');
-      await tap(tester, 'RESTORE');
+      await tap(tester, 'Restore');
       expect(acked, [1]);
       expect(await tester.runAsync(() => d.select(d.reviewItems).get()), hasLength(2)); // fill()'s one, and this
       await close(tester);
@@ -501,16 +503,16 @@ void main() {
       queue = [_payment]; // queued after the opening sync, and not imported yet
 
       await choose(tester, 'Delete & Reset');
-      await tap(tester, 'CANCEL');
+      await tap(tester, 'Cancel');
       expect(await transactions(tester), 2);
       expect(acked, isEmpty);
 
       await choose(tester, 'Delete & Reset');
-      await tap(tester, 'DELETE EVERYTHING');
+      await tap(tester, 'Delete everything');
       expect(await transactions(tester), 0);
       expect(acked, [1]);
       expect(find.text('Import the last 6 months?'), findsOneWidget); // a new ledger asks again
-      await tap(tester, 'ONLY NEW');
+      await tap(tester, 'Only new');
       expect(await tester.runAsync(() => d.select(d.reviewItems).get()), isEmpty); // the dropped one never arrived
       await close(tester);
     });

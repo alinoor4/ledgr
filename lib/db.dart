@@ -18,7 +18,14 @@ class Wallets extends Table {
   IntColumn get openingBalanceMinor => integer().withDefault(const Constant(0))();
   IntColumn get lastBalanceMinor => integer().nullable()();
   DateTimeColumn get lastBalanceAt => dateTime().nullable()();
-  TextColumn get icon => text().nullable()(); // a key of walletStyles (schema v2); null: the plain wallet in its provider's colour
+  TextColumn get icon =>
+      text().nullable()(); // a key of walletStyles (schema v2); null: the plain wallet in its provider's colour
+
+  // Schema v4, what the wallet form adds. type: a key of walletTypes, null until one is picked (see walletType).
+  TextColumn get type => text().nullable()();
+  IntColumn get creditLimitMinor => integer().nullable()(); // a credit card's
+  TextColumn get notes => text().nullable()();
+  BoolColumn get includeInNet => boolean().withDefault(const Constant(true))(); // counted in the net balance
 }
 
 class Categories extends Table {
@@ -97,9 +104,10 @@ const _lockKey = 'lockOn';
 const _decimalsKey = 'decimals';
 const _reminderKey = 'reminder';
 const _themeKey = 'theme'; // 'light' or 'system'; missing: dark
+const _summaryKey = 'recordsSummary'; // the balance and budget cards over Records; missing: off, as in MyMoney
 
 /// The settings LedgrApp applies to the whole app.
-typedef Prefs = ({bool decimals, bool reminder, String theme});
+typedef Prefs = ({bool decimals, bool reminder, String theme, bool summary});
 
 /// The user's answer to the first-time sender prompt (M2). A null walletId means Ignore.
 class Senders extends Table {
@@ -153,16 +161,38 @@ bool addsUpOwnEntries(Wallet w) => w.provider == 'cash' || w.provider == manualP
 /// again, and the history that was read could not be read a second time).
 bool canDeleteWallet(Wallet w) => w.provider == null || w.provider == manualProvider;
 
-@DriftDatabase(
-  tables: [Wallets, Categories, Transactions, ReviewItems, MerchantCategories, Budgets, Settings, Senders],
-)
+/// What kind of wallet [w] is (a key of walletTypes): the one picked for it, else its provider's kind, else null.
+String? walletType(Wallet w) => w.type ?? _providerTypes[w.provider];
+
+// Cash and each parser provider's key (a test checks none is missing).
+final _providerTypes = {
+  'cash': 'cash',
+  for (final p in ['jazzcash', 'nayapay', 'easypaisa', 'sadapay', 'upaisa']) p: 'mobile',
+  for (final p in [
+    'meezan',
+    'mashreq',
+    'hbl',
+    'ubl',
+    'mcb',
+    'alfalah',
+    'nbp',
+    'jsbank',
+    'alhabib',
+    'habibmetro',
+    'scb',
+  ])
+    p: 'bank',
+};
+
+@DriftDatabase(tables: [Wallets, Categories, Transactions, ReviewItems, MerchantCategories, Budgets, Settings, Senders])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? LazyDatabase(_open));
 
   // The ledger on the phone is real, so every change from here on is a migration, never a reinstall (plan M6).
-  // 2: wallets.icon. 3: categories.type, and budgets per month (budgets.month).
+  // 2: wallets.icon. 3: categories.type, and budgets per month (budgets.month). 4: a wallet's type, credit limit, notes
+  // and includeInNet. A backup from 3 on restores (backup.dart), so a later version must keep that working too.
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -193,6 +223,13 @@ class AppDatabase extends _$AppDatabase {
             columnTransformer: {budgets.month: Constant<String>(monthKey(DateTime.now()))},
           ),
         );
+      }
+      // Columns only, so a version-3 backup restored into this version comes out the same (backup.dart).
+      if (from < 4) {
+        await m.addColumn(wallets, wallets.type);
+        await m.addColumn(wallets, wallets.creditLimitMinor);
+        await m.addColumn(wallets, wallets.notes);
+        await m.addColumn(wallets, wallets.includeInNet);
       }
     },
     beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
@@ -298,35 +335,60 @@ class AppDatabase extends _$AppDatabase {
   Future<bool> walletNameTaken(String name, {int? exceptId}) async =>
       (await select(wallets).get()).any((w) => w.id != exceptId && w.name.toLowerCase() == name.toLowerCase());
 
-  /// A wallet the user keeps by hand. [openingMinor] is what was in it before the first entry: it is part of the
-  /// balance and of no month's expense or income.
-  Future<void> addWallet(String name, String icon, int openingMinor) => into(wallets).insert(
+  /// A wallet the user keeps by hand. [openingMinor] is what was in it before the first entry (below zero for what a
+  /// credit card owed): it is part of the balance and of no month's expense or income.
+  Future<void> addWallet(
+    String name,
+    String icon,
+    int openingMinor, {
+    String? type,
+    int? creditLimitMinor,
+    String? notes,
+    bool includeInNet = true,
+  }) => into(wallets).insert(
     WalletsCompanion.insert(
       name: name,
       provider: const Value(manualProvider),
       icon: Value(icon),
       openingBalanceMinor: Value(openingMinor),
+      type: Value(type),
+      creditLimitMinor: Value(creditLimitMinor),
+      notes: Value(notes),
+      includeInNet: Value(includeInNet),
     ),
   );
 
-  /// Renames a wallet and changes its icon (null: none, the plain wallet in its provider's colour), and its initial
-  /// amount when [openingMinor] is given. The rows LEDGR added for a transfer are named after the other wallet, so
-  /// they follow the new name.
-  Future<void> editWallet(int id, {required String name, required String? icon, int? openingMinor}) =>
-      transaction(() async {
-        final old = await (select(wallets)..where((w) => w.id.equals(id))).getSingle();
-        await (update(wallets)..where((w) => w.id.equals(id))).write(
-          WalletsCompanion(
-            name: Value(name),
-            icon: Value(icon),
-            openingBalanceMinor: openingMinor == null ? const Value.absent() : Value(openingMinor),
-          ),
-        );
-        if (old.name != name) {
-          await (update(transactions)..where((t) => t.source.equals('transfer') & t.counterparty.equals(old.name)))
-              .write(TransactionsCompanion(counterparty: Value(name)));
-        }
-      });
+  /// Saves the wallet form over wallet [id]: its name, icon (null: none, the plain wallet in its provider's colour) and
+  /// details, and its initial amount when [openingMinor] is given. The rows LEDGR added for a transfer are named after
+  /// the other wallet, so they follow the new name.
+  Future<void> editWallet(
+    int id, {
+    required String name,
+    required String? icon,
+    int? openingMinor,
+    required String? type,
+    required int? creditLimitMinor,
+    required String? notes,
+    required bool includeInNet,
+  }) => transaction(() async {
+    final old = await (select(wallets)..where((w) => w.id.equals(id))).getSingle();
+    await (update(wallets)..where((w) => w.id.equals(id))).write(
+      WalletsCompanion(
+        name: Value(name),
+        icon: Value(icon),
+        openingBalanceMinor: openingMinor == null ? const Value.absent() : Value(openingMinor),
+        type: Value(type),
+        creditLimitMinor: Value(creditLimitMinor),
+        notes: Value(notes),
+        includeInNet: Value(includeInNet),
+      ),
+    );
+    if (old.name != name) {
+      await (update(transactions)..where((t) => t.source.equals('transfer') & t.counterparty.equals(old.name))).write(
+        TransactionsCompanion(counterparty: Value(name)),
+      );
+    }
+  });
 
   /// The expense categories (a limit makes no sense for Income or Transfers), each with its limit for the month
   /// [from, to) starts (null if it has none) and what went out of it in [from, to).
@@ -360,7 +422,12 @@ class AppDatabase extends _$AppDatabase {
   /// sync writes the SMS cursor to the same table, and only a change here counts.
   Stream<Prefs> watchPrefs() => select(settings).watch().map((rows) {
     final v = {for (final r in rows) r.key: r.value};
-    return (decimals: v[_decimalsKey] != '0', reminder: v[_reminderKey] == '1', theme: v[_themeKey] ?? 'dark');
+    return (
+      decimals: v[_decimalsKey] != '0',
+      reminder: v[_reminderKey] == '1',
+      theme: v[_themeKey] ?? 'dark',
+      summary: v[_summaryKey] == '1',
+    );
   }).distinct();
 
   Future<void> setDecimals(bool on) => _set(_decimalsKey, on ? '1' : '0');
@@ -368,6 +435,8 @@ class AppDatabase extends _$AppDatabase {
   Future<void> setReminderOn(bool on) => _set(_reminderKey, on ? '1' : '0');
 
   Future<void> setTheme(String theme) => _set(_themeKey, theme);
+
+  Future<void> setSummary(bool on) => _set(_summaryKey, on ? '1' : '0');
 
   Future<void> _set(String key, String value) =>
       into(settings).insertOnConflictUpdate(SettingsCompanion.insert(key: key, value: value));
@@ -410,9 +479,9 @@ class AppDatabase extends _$AppDatabase {
   /// Renames one of the user's own categories and changes its icon.
   Future<void> editCategory(int id, String name, String icon) async {
     await _ownCategory(id);
-    await (update(categories)..where((c) => c.id.equals(id))).write(
-      CategoriesCompanion(name: Value(name), icon: Value(icon)),
-    );
+    await (update(
+      categories,
+    )..where((c) => c.id.equals(id))).write(CategoriesCompanion(name: Value(name), icon: Value(icon)));
   }
 
   /// Deletes one of the user's own categories. Its money out moves to Other and its money in to Income, and its learned
@@ -442,16 +511,14 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// The merchants whose category the user fixed with "always use this category".
-  Stream<List<({String merchant, Category category})>> watchLearned() =>
-      select(merchantCategories)
-          .join([innerJoin(categories, categories.id.equalsExp(merchantCategories.categoryId))])
-          .watch()
-          .map(
-            (rows) => [
-              for (final r in rows)
-                (merchant: r.readTable(merchantCategories).merchant, category: r.readTable(categories)),
-            ],
-          );
+  Stream<List<({String merchant, Category category})>> watchLearned() => select(merchantCategories)
+      .join([innerJoin(categories, categories.id.equalsExp(merchantCategories.categoryId))])
+      .watch()
+      .map(
+        (rows) => [
+          for (final r in rows) (merchant: r.readTable(merchantCategories).merchant, category: r.readTable(categories)),
+        ],
+      );
 
   Future<void> forgetMerchant(String merchant) =>
       (delete(merchantCategories)..where((m) => m.merchant.equals(merchant))).go();

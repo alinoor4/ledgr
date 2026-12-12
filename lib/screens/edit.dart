@@ -8,6 +8,7 @@ import '../money.dart';
 import '../sync.dart';
 import '../theme/app_colors.dart';
 import '../widgets.dart';
+import 'categories.dart' show openCategoryForm;
 
 /// What a message already tells us, to prefill the add form: a review item, or a pasted message.
 class Draft {
@@ -56,8 +57,12 @@ Future<bool> confirmDelete(BuildContext context, Tx tx, {required bool linked}) 
             : 'It is removed from your ledger.',
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
-        TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('DELETE')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Delete'),
+        ),
       ],
     ),
   );
@@ -71,7 +76,7 @@ Future<bool> confirmDelete(BuildContext context, Tx tx, {required bool linked}) 
 }
 
 /// Add a transaction (optionally prefilled from a [draft]), or edit and delete [row]: MyMoney's add screen, with its
-/// INCOME | EXPENSE | TRANSFER switch and calculator keypad. The keypad's sum is worked out by evalMinor, so the
+/// Expense | Income | Transfer switch and calculator keypad. The keypad's sum is worked out by evalMinor, so the
 /// amount is stored as integer paisa. A transfer is two linked rows (saveTransfer in sync.dart).
 class EditScreen extends StatefulWidget {
   const EditScreen({super.key, this.row, this.draft});
@@ -138,6 +143,7 @@ class _EditForm extends StatefulWidget {
   State<_EditForm> createState() => _EditFormState();
 }
 
+// MyMoney's keypad: the operators down the left, = at the bottom right.
 const _keys = [
   ['+', '7', '8', '9'],
   ['−', '4', '5', '6'],
@@ -156,6 +162,7 @@ class _EditFormState extends State<_EditForm> {
   late int _walletId = widget.row?.tx.walletId ?? widget.draft?.walletId ?? widget.wallets.first.id;
   late int? _otherId = widget.peer?.walletId; // a transfer's other wallet
   late int _categoryId;
+  late List<Category> _categories = widget.categories; // grows when a category is added from the picker
   late final int _firstCategoryId; // to tell when the user changes it
   late DateTime _at = widget.row?.tx.occurredAt ?? widget.draft?.at ?? DateTime.now();
   bool _always = false; // "always use this category for <counterparty>"
@@ -173,7 +180,7 @@ class _EditFormState extends State<_EditForm> {
   /// The user's own choice for this merchant, then the keywords, then Other (Income for money in).
   int _suggestedCategory() {
     final name = categoryName(_debit ? 'debit' : 'credit', widget.draft?.counterparty, widget.merchants);
-    return widget.categories.firstWhere((c) => c.name == name).id;
+    return _categories.firstWhere((c) => c.name == name).id;
   }
 
   @override
@@ -182,7 +189,7 @@ class _EditFormState extends State<_EditForm> {
     super.dispose();
   }
 
-  int _defaultCategory(bool debit) => widget.categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Income')).id;
+  int _defaultCategory(bool debit) => _categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Income')).id;
 
   String get _direction => _debit ? 'debit' : 'credit';
 
@@ -211,18 +218,6 @@ class _EditFormState extends State<_EditForm> {
     final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at));
     if (t != null) setState(() => _at = DateTime(_at.year, _at.month, _at.day, t.hour, t.minute));
   }
-
-  /// MyMoney's pickers: a sheet of [options] (id, icon, name). The id of the one tapped.
-  Future<int?> _sheet(List<(int, Widget, String)> options) => showModalBottomSheet<int>(
-    context: context,
-    builder: (context) => ListView(
-      shrinkWrap: true,
-      children: [
-        for (final (id, icon, name) in options)
-          ListTile(leading: icon, title: Text(name), onTap: () => Navigator.pop(context, id)),
-      ],
-    ),
-  );
 
   /// One keypad key. A number takes up to 9 digits and 2 decimals, a second operator replaces the first, and = works
   /// the sum out (evalMinor).
@@ -334,185 +329,332 @@ class _EditFormState extends State<_EditForm> {
     if (await confirmDelete(context, widget.row!.tx, linked: widget.peer != null) && mounted) Navigator.pop(context);
   }
 
-  /// MyMoney's picker button: [label] over an outlined button that shows the choice, or the label until there is one.
+  /// A picker field, MyMoney's: [label] over a button that shows the choice (or the label until there is one) and
+  /// opens a sheet.
   Widget _choice(String label, Widget icon, String? name, VoidCallback onPressed) => Expanded(
     child: Column(
       children: [
         Text(label, style: mutedStyle),
-        const SizedBox(height: 4),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: onPressed,
-            icon: icon,
-            label: Text(name ?? label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        const SizedBox(height: 6),
+        OutlinedButton(
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+            backgroundColor: AppColors.card,
+            minimumSize: const Size.fromHeight(52),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              icon,
+              const SizedBox(width: 10),
+              Flexible(child: Text(name ?? label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            ],
           ),
         ),
       ],
     ),
   );
 
-  Widget _walletIcon(Wallet? w) => Icon(walletLook(w).icon, color: walletLook(w).color);
+  /// A bottom sheet under a centred [title], at most most of the screen tall.
+  Future<T?> _sheet<T>(String title, Widget Function(BuildContext) body) => showModalBottomSheet<T>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+    builder: (context) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        Flexible(child: body(context)),
+      ],
+    ),
+  );
 
-  /// The wallet button [label], showing wallet [id]; [set] takes the one picked.
+  Widget _walletIcon(Wallet? w, {double size = 30}) =>
+      IconBadge(walletLook(w).icon, walletLook(w).color, size: size, square: true);
+
+  /// The wallet field [label], showing wallet [id]; [set] takes the one picked from "Select an account", where each
+  /// wallet shows its balance (a wallet whose messages haven't said one yet shows none).
   Widget _walletChoice(String label, int? id, void Function(int) set) {
     final w = widget.wallets.where((w) => w.id == id).firstOrNull;
     return _choice(label, _walletIcon(w), w?.name, () async {
-      final picked = await _sheet([for (final w in widget.wallets) (w.id, _walletIcon(w), w.name)]);
+      final balances = {for (final b in await db.watchBalances().first) b.wallet.id: b.balance};
+      if (!mounted) return;
+      final picked = await _sheet<int>(
+        'Select an account',
+        (context) => ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.only(bottom: 16),
+          children: [
+            for (final w in widget.wallets)
+              ListTile(
+                leading: _walletIcon(w, size: 44),
+                title: Text(w.name),
+                trailing: balances[w.id] == null
+                    ? null
+                    : Text(
+                        formatMinor(balances[w.id]!),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: balances[w.id]! < 0 ? AppColors.expense : AppColors.income,
+                        ),
+                      ),
+                onTap: () => Navigator.pop(context, w.id),
+              ),
+          ],
+        ),
+      );
       if (picked != null) setState(() => set(picked));
     });
   }
 
+  /// "Select a category": the type's categories as a grid of discs, three across, and Add new category, which
+  /// opens the category form on this type and picks what it saves.
+  Future<void> _pickCategory() async {
+    const add = -1;
+    final picked = await _sheet<int>(
+      'Select a category',
+      (context) => ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+        children: [
+          GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            childAspectRatio: 1.05,
+            children: [
+              for (final c in _categories)
+                // Transfers is no category to pick: Transfer at the top makes one. An old row may hold one that
+                // doesn't suit its type, so the one chosen is always there.
+                if ((fitsDirection(c, _direction) && c.type != 'both') || c.id == _categoryId)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => Navigator.pop(context, c.id),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        CategoryDisc(c, size: 52),
+                        const SizedBox(height: 8),
+                        Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: OutlinedButton.icon(
+              onPressed: () => Navigator.pop(context, add),
+              icon: const Icon(Icons.add_circle_outline),
+              label: const Text('Add new category'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    if (picked != add) {
+      setState(() => _categoryId = picked);
+      return;
+    }
+    final before = {for (final c in _categories) c.id};
+    await openCategoryForm(context, type: _debit ? 'expense' : 'income');
+    final now = await db.select(db.categories).get();
+    final added = now.where((c) => !before.contains(c.id)).firstOrNull;
+    if (!mounted) return;
+    setState(() {
+      _categories = now;
+      if (added != null && fitsDirection(added, _direction)) _categoryId = added.id;
+    });
+  }
+
+  /// A keypad key: a digit plain, an operator (and =) on a tint, as MyMoney shades them.
   Widget _key(String k) {
-    final tinted = !'0123456789.'.contains(k);
+    final op = !'0123456789.'.contains(k);
     return Padding(
       padding: const EdgeInsets.all(3),
-      child: OutlinedButton(
-        onPressed: () => _press(k),
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(56),
-          padding: EdgeInsets.zero,
-          backgroundColor: tinted ? AppColors.muted : null,
-          foregroundColor: tinted ? AppColors.background : AppColors.text,
-          side: BorderSide(color: tinted ? AppColors.muted : AppColors.border),
+      child: Material(
+        color: op ? AppColors.accentSoft : AppColors.card,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: () => _press(k),
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            height: 52,
+            child: Center(
+              child: Text(
+                k,
+                semanticsLabel: _spoken[k],
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  color: op ? AppColors.accent : AppColors.text,
+                ),
+              ),
+            ),
+          ),
         ),
-        child: Text(k, semanticsLabel: _spoken[k], style: const TextStyle(fontSize: 24)),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final category = widget.categories.firstWhere((c) => c.id == _categoryId);
+    final category = _categories.firstWhere((c) => c.id == _categoryId);
     final shown = _sum.isEmpty ? '0' : _sum;
     final type = _transfer ? 'transfer' : _direction;
+    final box = BoxDecoration(
+      color: AppColors.card,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: AppColors.border),
+    );
     return Scaffold(
       appBar: AppBar(
-        leading: const CloseButton(),
-        title: Text(widget.row == null ? 'Add transaction' : 'Edit transaction'),
+        automaticallyImplyLeading: false,
+        leadingWidth: 120,
+        leading: TextButton.icon(
+          onPressed: () => Navigator.maybePop(context),
+          icon: const Icon(Icons.close),
+          label: const Text('Cancel'),
+        ),
         actions: [
           if (widget.row != null)
             IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline), tooltip: 'Delete'),
-          TextButton.icon(onPressed: _save, icon: const Icon(Icons.check), label: const Text('SAVE')),
+          TextButton.icon(onPressed: _save, icon: const Icon(Icons.check), label: const Text('Save')),
+          const SizedBox(width: 4),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: Column(
         children: [
-          SegmentedButton<String>(
-            // The check sits in the label: SegmentedButton's own gets a fixed padding that broke "EXPENSE" in two
-            // on a 360 dp phone.
-            showSelectedIcon: false,
-            style: SegmentedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
-            segments: [
-              // A linked transfer stays one (delete it to undo it). A review item is saved as its message first.
-              for (final (value, label, enabled) in [
-                ('credit', 'INCOME', widget.peer == null),
-                ('debit', 'EXPENSE', widget.peer == null),
-                ('transfer', 'TRANSFER', widget.draft?.sourceRef == null),
-              ])
-                ButtonSegment(
-                  value: value,
-                  enabled: enabled,
-                  label: Row(
-                    mainAxisSize: MainAxisSize.min,
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              children: [
+                PillTabs<String>(
+                  const [('credit', 'Income'), ('debit', 'Expense'), ('transfer', 'Transfer')],
+                  type,
+                  (t) => setState(() {
+                    _transfer = t == 'transfer';
+                    if (_transfer) return;
+                    _debit = t == 'debit';
+                    // The category follows the type, unless the one chosen suits it.
+                    if (!fitsDirection(category, _direction)) _categoryId = _defaultCategory(_debit);
+                  }),
+                  expand: true,
+                  fills: {
+                    'debit': AppColors.expensePill,
+                    'credit': AppColors.incomePill,
+                    'transfer': AppColors.primary,
+                  },
+                  // A linked transfer stays one (delete it to undo it). A review item is saved as its message first.
+                  disabled: {
+                    if (widget.peer != null) ...{'debit', 'credit'},
+                    if (widget.draft?.sourceRef != null) 'transfer',
+                  },
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _transfer
+                      ? [
+                          _walletChoice('From', _side(true), (id) => _setSide(true, id)),
+                          const SizedBox(width: 10),
+                          _walletChoice('To', _side(false), (id) => _setSide(false, id)),
+                        ]
+                      : [
+                          _walletChoice('Account', _walletId, (id) => _walletId = id),
+                          const SizedBox(width: 10),
+                          _choice('Category', CategoryDisc(category, size: 30), category.name, _pickCategory),
+                        ],
+                ),
+                if (!_transfer && _counterparty != null && _categoryId != _firstCategoryId)
+                  CheckboxListTile(
+                    value: _always,
+                    onChanged: (v) => setState(() => _always = v!),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Always use this category for "$_counterparty"'),
+                  ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _note,
+                  minLines: 3,
+                  maxLines: 4,
+                  decoration: const InputDecoration(hintText: 'Add notes'),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  decoration: box,
+                  padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+                  child: Row(
                     children: [
-                      if (value == type)
-                        const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.check, size: 18)),
-                      Flexible(child: Text(label)), // at a large font size it wraps rather than overflows
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                shown,
+                                semanticsLabel: 'Amount $shown',
+                                style: TextStyle(fontSize: 40, fontWeight: FontWeight.w800, color: AppColors.text),
+                              ),
+                            ),
+                            if (_error != null)
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _error!,
+                                  textAlign: TextAlign.end,
+                                  style: TextStyle(color: AppColors.expense),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _backspace,
+                        icon: const Icon(Icons.backspace_outlined),
+                        tooltip: 'Backspace',
+                      ),
                     ],
                   ),
                 ),
-            ],
-            selected: {type},
-            onSelectionChanged: (s) => setState(() {
-              _transfer = s.first == 'transfer';
-              if (_transfer) return;
-              _debit = s.first == 'debit';
-              // The category follows the type, unless the one chosen suits it (Transfers suits both).
-              if (!fitsDirection(category, _direction)) _categoryId = _defaultCategory(_debit);
-            }),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: _transfer
-                ? [
-                    _walletChoice('From', _side(true), (id) => _setSide(true, id)),
-                    const SizedBox(width: 8),
-                    _walletChoice('To', _side(false), (id) => _setSide(false, id)),
-                  ]
-                : [
-                    _walletChoice('Account', _walletId, (id) => _walletId = id),
-                    const SizedBox(width: 8),
-                    _choice('Category', CategoryDisc(category, size: 24), category.name, () async {
-                      // The ones for this type, and the one already chosen (an old row may hold one that isn't).
-                      final picked = await _sheet([
-                        for (final c in widget.categories)
-                          if (fitsDirection(c, _direction) || c.id == _categoryId)
-                            (c.id, CategoryDisc(c, size: 32), c.name),
-                      ]);
-                      if (picked != null) setState(() => _categoryId = picked);
-                    }),
-                  ],
-          ),
-          if (!_transfer && _counterparty != null && _categoryId != _firstCategoryId)
-            CheckboxListTile(
-              value: _always,
-              onChanged: (v) => setState(() => _always = v!),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-              title: Text('Always use this category for "$_counterparty"'),
-            ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _note,
-            maxLines: 3,
-            decoration: const InputDecoration(hintText: 'Add notes'),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.only(left: 16),
-            decoration: BoxDecoration(
-              border: Border.all(color: AppColors.border),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      shown,
-                      semanticsLabel: 'Amount $shown',
-                      style: const TextStyle(fontSize: 48, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ),
-                IconButton(onPressed: _backspace, icon: const Icon(Icons.backspace_outlined), tooltip: 'Backspace'),
               ],
             ),
           ),
-          if (_error != null)
-            Semantics(
-              liveRegion: true,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              border: Border(top: BorderSide(color: AppColors.border)),
+            ),
+            child: SafeArea(
+              top: false,
               child: Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(_error!, style: TextStyle(color: AppColors.expense)),
+                padding: const EdgeInsets.fromLTRB(9, 6, 9, 0),
+                child: Column(
+                  children: [
+                    for (final keys in _keys) Row(children: [for (final k in keys) Expanded(child: _key(k))]),
+                    IntrinsicHeight(
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextButton(onPressed: _pickDate, child: Text(DateFormat('MMM d, y').format(_at))),
+                          ),
+                          VerticalDivider(color: AppColors.border, indent: 10, endIndent: 10),
+                          Expanded(
+                            child: TextButton(onPressed: _pickTime, child: Text(DateFormat.jm().format(_at))),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          const SizedBox(height: 6),
-          for (final keys in _keys) Row(children: [for (final k in keys) Expanded(child: _key(k))]),
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(onPressed: _pickDate, child: Text(DateFormat('MMM dd, y').format(_at))),
-              ),
-              SizedBox(height: 24, child: VerticalDivider(color: AppColors.border)),
-              Expanded(
-                child: TextButton(onPressed: _pickTime, child: Text(DateFormat.jm().format(_at))),
-              ),
-            ],
           ),
         ],
       ),

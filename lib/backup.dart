@@ -42,8 +42,11 @@ Future<void> backupTo(AppDatabase d, String path, String passphrase) async {
   }
 }
 
-/// Opens [path] as `backup` next to the ledger, runs [work] and closes it again.
-Future<T> _withBackup<T>(AppDatabase d, String path, String passphrase, Future<T> Function() work) async {
+/// The oldest schema a backup can be restored from: version 3 is the first that wrote backups.
+const _oldestBackup = 3;
+
+/// Opens [path] as `backup` next to the ledger, runs [work] with the backup's schema version and closes it again.
+Future<T> _withBackup<T>(AppDatabase d, String path, String passphrase, Future<T> Function(int version) work) async {
   try {
     await d.customStatement('ATTACH DATABASE ? AS backup KEY ?', [path, passphrase]);
   } catch (_) {
@@ -53,44 +56,60 @@ Future<T> _withBackup<T>(AppDatabase d, String path, String passphrase, Future<T
   }
   try {
     final version = (await d.customSelect('PRAGMA backup.user_version').getSingle()).read<int>('user_version');
-    // shortcut: an older backup isn't upgraded; run the migrations on it when the schema next changes.
-    if (version != d.schemaVersion) {
-      throw BackupError('This backup is from another version of LEDGR (schema $version, this one ${d.schemaVersion}).');
+    if (version > d.schemaVersion) {
+      throw BackupError(
+        'This backup is from a newer LEDGR (schema $version, this one ${d.schemaVersion}). Update LEDGR, then restore it.',
+      );
     }
-    return await work();
+    if (version < _oldestBackup) {
+      throw BackupError('This backup is from another version of LEDGR (schema $version), which this one can\'t read.');
+    }
+    return await work(version);
   } finally {
     await d.customStatement('DETACH DATABASE backup');
   }
 }
 
 /// What the backup at [path] holds. Reads it only.
-Future<BackupInfo> inspectBackup(AppDatabase d, String path, String passphrase) => _withBackup(
-  d,
-  path,
-  passphrase,
-  () async {
-    final row = await d
-        .customSelect(
-          'SELECT (SELECT count(*) FROM backup.transactions) AS tx, (SELECT count(*) FROM backup.wallets) AS wallets, '
-          '(SELECT max(occurred_at) FROM backup.transactions) AS latest',
-        )
-        .getSingle();
-    return (
-      transactions: row.read<int>('tx'),
-      wallets: row.read<int>('wallets'),
-      latest: row.readNullable<DateTime>('latest'),
-    );
-  },
-);
+Future<BackupInfo> inspectBackup(AppDatabase d, String path, String passphrase) => _withBackup(d, path, passphrase, (
+  _,
+) async {
+  final row = await d
+      .customSelect(
+        'SELECT (SELECT count(*) FROM backup.transactions) AS tx, (SELECT count(*) FROM backup.wallets) AS wallets, '
+        '(SELECT max(occurred_at) FROM backup.transactions) AS latest',
+      )
+      .getSingle();
+  return (
+    transactions: row.read<int>('tx'),
+    wallets: row.read<int>('wallets'),
+    latest: row.readNullable<DateTime>('latest'),
+  );
+});
 
 /// Replaces every row of the ledger with the backup's, in one transaction: afterwards it is the old ledger or the
 /// backup's, never half of each. The Keystore key stays, so only the rows change.
 Future<void> restoreBackup(AppDatabase d, String path, String passphrase) => withoutSync(
-  () => _withBackup(d, path, passphrase, () async {
+  () => _withBackup(d, path, passphrase, (version) async {
     await d.transaction(() async {
       await d.clearRows();
       for (final t in d.allTables) {
-        final columns = t.$columns.map((c) => '"${c.$name}"').join(', ');
+        var names = [for (final c in t.$columns) c.$name];
+        // shortcut: an older backup gives the columns it has and the newer ones take their defaults, which is its
+        // upgrade only while every version after 3 just adds columns (4: the wallet details). Run the migration on
+        // the backup instead once one changes more. A backup of this version must have every column.
+        if (version < d.schemaVersion) {
+          final theirs = {
+            for (final r in await d.customSelect('PRAGMA backup.table_info("${t.actualTableName}")').get())
+              r.read<String>('name'),
+          };
+          if (theirs.isEmpty) throw const BackupError('This backup is damaged. Your ledger is unchanged.');
+          names = [
+            for (final n in names)
+              if (theirs.contains(n)) n,
+          ];
+        }
+        final columns = names.map((n) => '"$n"').join(', ');
         await d.customStatement(
           'INSERT INTO main.${t.actualTableName} ($columns) SELECT $columns FROM backup.${t.actualTableName}',
         );
@@ -194,8 +213,8 @@ Future<void> _pickAndRestore(BuildContext context, void Function(String) say) as
           'Everything in LEDGR now (${_count(mine, 'transaction')}) is replaced by it. This can\'t be undone.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('RESTORE')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Restore')),
         ],
       ),
     );
@@ -223,8 +242,8 @@ Future<bool> askReset(BuildContext context) async {
         'Your text messages stay on the phone.',
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
-        TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('DELETE EVERYTHING')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete everything')),
       ],
     ),
   );
@@ -313,7 +332,7 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
       ],
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('CANCEL')),
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
       TextButton(onPressed: _done, child: const Text('OK')),
     ],
   );

@@ -91,6 +91,12 @@ void main() {
     await d.close();
   });
 
+  test('a month adds up what went out and what came in, and leaves transfers out', () async {
+    await seed();
+    expect(monthSum(await d.getTx()), (expense: 125050, income: 50000));
+    await d.close();
+  });
+
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 3; i++) {
       await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
@@ -126,10 +132,10 @@ void main() {
     expect(find.byType(TransactionTile), findsOneWidget);
     await tap(tester, find.byTooltip('Clear'));
     expect(find.byType(TransactionTile), findsNWidgets(3));
-    await tap(tester, find.widgetWithText(ChoiceChip, 'Transfer'));
+    await tap(tester, find.text('Transfer').first); // the pill, over the list
     expect(find.text('Cash → NayaPay'), findsOneWidget);
     expect(find.byType(TransactionTile), findsOneWidget);
-    await tap(tester, find.widgetWithText(ChoiceChip, 'All'));
+    await tap(tester, find.text('All'));
     await tap(tester, find.text('All wallets'));
     await tap(tester, find.text('NayaPay').last);
     expect(find.byType(TransactionTile), findsNWidgets(2));
@@ -139,40 +145,40 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('a tap on a card shows its details, with EDIT and DELETE', (tester) async {
+  testWidgets('a tap on a card shows its details, with Edit and Delete', (tester) async {
     await show(tester, const Scaffold(body: RecordsScreen()));
     await tap(tester, find.text('Ahmed'));
-    expect(find.text('INCOME'), findsWidgets); // the strip over the list says it too
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Income')), findsOneWidget);
     for (final line in ['Wallet: NayaPay', 'Category: Income', 'Name: Ahmed', 'Source: Notification']) {
       expect(find.text(line), findsOneWidget, reason: line);
     }
     expect(find.text('Rs. 500 received from AHMED. TID 998877'), findsOneWidget);
-    await tap(tester, find.text('EDIT'));
+    await tap(tester, find.text('Edit'));
     expect(find.byType(EditScreen), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
-    await tap(tester, find.byType(CloseButton));
+    await tap(tester, find.text('Cancel'));
 
     await tap(tester, find.text('KFC'));
     expect(find.text('Note: dinner'), findsOneWidget);
-    await tap(tester, find.text('DELETE'));
+    await tap(tester, find.byTooltip('Delete'));
     expect(find.text('Delete this transaction?'), findsOneWidget);
-    await tap(tester, find.text('DELETE').last);
+    await tap(tester, find.text('Delete').last);
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('KFC'), findsNothing);
     expect(await tester.runAsync(() => d.getTx()), hasLength(3)); // Ahmed's and the transfer's two legs
     await finish(tester);
   });
 
-  testWidgets('a transfer\'s details name both wallets, and DELETE removes both legs', (tester) async {
+  testWidgets('a transfer\'s details name both wallets, and Delete removes both legs', (tester) async {
     await show(tester, const Scaffold(body: RecordsScreen()));
     await tap(tester, find.text('Cash → NayaPay'));
-    expect(find.text('TRANSFER'), findsOneWidget);
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Transfer')), findsOneWidget);
     expect(find.text('From: Cash'), findsOneWidget);
     expect(find.text('To: NayaPay'), findsOneWidget);
     expect(find.text('Source: Added as a transfer'), findsOneWidget);
-    await tap(tester, find.text('DELETE'));
+    await tap(tester, find.byTooltip('Delete'));
     expect(find.text('Delete this transfer?'), findsOneWidget);
-    await tap(tester, find.text('DELETE').last);
+    await tap(tester, find.text('Delete').last);
     expect(find.text('Cash → NayaPay'), findsNothing);
     expect(await tester.runAsync(() => d.getTx()), hasLength(2));
     await finish(tester);

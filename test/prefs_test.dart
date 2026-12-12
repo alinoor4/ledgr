@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ledgr/db.dart';
 import 'package:ledgr/main.dart' show LedgrApp;
 import 'package:ledgr/money.dart';
+import 'package:ledgr/screens/wallets.dart' show WalletsScreen;
 import 'package:ledgr/theme/app_colors.dart';
 import 'package:ledgr/widgets.dart' show TransactionTile;
 
@@ -95,6 +96,7 @@ void main() {
   }
 
   Future<void> flip(WidgetTester tester, String title) async {
+    await tester.ensureVisible(find.widgetWithText(SwitchListTile, title));
     await tester.tap(find.widgetWithText(SwitchListTile, title));
     await settle(tester);
   }
@@ -102,45 +104,81 @@ void main() {
   /// An amount on a Records card (the strip above it shows the same figure as the month's total).
   Finder card(String amount) => find.descendant(of: find.byType(TransactionTile), matching: find.text(amount));
 
+  /// [amount] on the Cash card of the Wallets tab (the balance card over it has its own).
+  Finder walletCard(String amount) => find.descendant(
+    of: find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(WalletsScreen, skipOffstage: false),
+            matching: find.text('Cash', skipOffstage: false),
+          ),
+          matching: find.byType(InkWell, skipOffstage: false),
+        )
+        .first,
+    matching: find.text(amount, skipOffstage: false),
+  );
+
   testWidgets('hiding decimals redraws every screen, and leaves the user in Preferences', (tester) async {
     await open(tester);
     expect(card('-Rs 1,250.50'), findsOneWidget); // Records
-    expect(find.text('Balance: -Rs 1,250.50', skipOffstage: false), findsOneWidget); // the Wallets tab, off stage
     await preferences(tester);
     await flip(tester, 'Show decimals');
-    expect(find.text('Amounts look like Rs 1,251'), findsOneWidget);
+    expect(find.text('Amounts look like Rs 1,251'), findsOneWidget); // a no-break space after Rs
     await tester.pageBack();
     await settle(tester);
     expect(card('-Rs 1,251'), findsOneWidget);
-    expect(find.text('Balance: -Rs 1,251', skipOffstage: false), findsOneWidget);
     expect(find.textContaining('1,250.50', skipOffstage: false), findsNothing);
+    await tester.tap(find.text('Wallets')); // built only now: it reads the setting as it opens
+    await settle(tester);
+    expect(walletCard('-Rs 1,251'), findsOneWidget);
     await close(tester);
   });
 
-  const darkCard = Color(0xFF4A4A3A), lightCard = Color(0xFFFFFDF4);
+  const darkCard = Color(0xFF161B2C), lightCard = Color(0xFFFFFFFF);
 
-  /// The colour of the card around [what], on the tab shown or one kept off stage.
-  Color? cardColour(WidgetTester tester, Finder what) =>
-      tester.widget<Card>(find.ancestor(of: what, matching: find.byType(Card, skipOffstage: false)).first).color;
+  /// The colour of the card around [what], on the tab shown or one kept off stage: the Material a Card paints, which
+  /// takes the theme's colour when the Card names none.
+  Color? cardColour(WidgetTester tester, Finder what) {
+    final card = find.ancestor(of: what, matching: find.byType(Card, skipOffstage: false)).first;
+    return tester
+        .widget<Material>(find.descendant(of: card, matching: find.byType(Material, skipOffstage: false)).first)
+        .color;
+  }
+
+  /// The colour of the cardBox around [what] (the nearest Container), on the tab shown or one kept off stage.
+  Color? boxColour(WidgetTester tester, Finder what) =>
+      (tester
+                  .widget<Container>(
+                    find.ancestor(of: what, matching: find.byType(Container, skipOffstage: false)).first,
+                  )
+                  .decoration
+              as BoxDecoration?)
+          ?.color;
 
   testWidgets('choosing Light recolours every screen at once, and leaves the user in Preferences', (tester) async {
     await open(tester);
-    final record = find.text('Lunch'), wallet = find.text('Balance: -Rs 1,250.50', skipOffstage: false);
-    expect([cardColour(tester, record), cardColour(tester, wallet)], [darkCard, darkCard]);
+    final record = find.text('Lunch'), wallet = walletCard('-Rs 1,250.50');
+    expect(cardColour(tester, record), darkCard);
     await preferences(tester);
-    await tester.tap(find.text('Theme'));
-    await settle(tester);
+    // A heading under no stream (the cards' streams all read the settings table the theme is written to, so they rebuild
+    // anyway): only the app-wide redraw can recolour it on the page that is open.
+    Color? heading() => tester.widget<Text>(find.text('Security')).style?.color;
+    final dark = heading();
     await tester.tap(find.text('Light'));
     await settle(tester);
+    expect(heading(), allOf(equals(AppColors.text), isNot(equals(dark))));
     expect(find.text('Show decimals'), findsOneWidget);
     expect(Theme.of(tester.element(find.text('Show decimals'))).brightness, Brightness.light);
     await tester.pageBack();
     await settle(tester);
-    expect([cardColour(tester, record), cardColour(tester, wallet)], [lightCard, lightCard]);
+    expect(cardColour(tester, record), lightCard);
+    await tester.tap(find.text('Wallets'));
+    await settle(tester);
+    expect(boxColour(tester, wallet), lightCard);
     await close(tester);
   });
 
-  testWidgets('System default follows the phone, also when the phone changes', (tester) async {
+  testWidgets('the theme System follows the phone, also when the phone changes', (tester) async {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await open(tester, settings: {'theme': 'system'});
@@ -148,6 +186,18 @@ void main() {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     await settle(tester);
     expect(cardColour(tester, find.text('Lunch')), darkCard);
+    await close(tester);
+  });
+
+  testWidgets('the balance and budget cards show on Records only with Summary on Records', (tester) async {
+    await open(tester);
+    expect(find.text('Net balance'), findsNothing);
+    expect(find.text('EXPENSE'), findsOneWidget); // MyMoney's strip is always there
+    await preferences(tester);
+    await flip(tester, 'Summary on Records');
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.text('Net balance'), findsOneWidget);
     await close(tester);
   });
 
@@ -169,6 +219,9 @@ void main() {
     expect(alarms, isEmpty);
 
     allowNotifications = true;
+    // the switch sits low on the page now, under where that message shows
+    tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger)).removeCurrentSnackBar();
+    await settle(tester);
     await flip(tester, 'Remind every day');
     expect(alarms, [true]);
     // Not in runAsync: the app's streams run on the test's clock, and a write that waits for one would never finish.

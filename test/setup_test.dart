@@ -68,6 +68,8 @@ void main() {
   }
 
   Future<void> tap(WidgetTester tester, String label) async {
+    await tester.ensureVisible(find.text(label)); // the test font is wide: a page's control can sit below the fold
+    await tester.pump();
     await tester.tap(find.text(label));
     await settle(tester);
   }
@@ -83,21 +85,25 @@ void main() {
   testWidgets('a new ledger walks through the steps, then syncs from the answer without asking again', (tester) async {
     await open(tester);
     expect(find.text('Automatic. Private.'), findsOneWidget);
-    expect(find.text('BACK'), findsNothing);
-    await tap(tester, 'NEXT >');
+    expect(find.text('Step 1 of 4'), findsOneWidget);
+    expect(find.text('Back'), findsNothing);
+    await tap(tester, 'Next');
     expect(find.text('Read your wallet SMS?'), findsOneWidget);
-    await tap(tester, 'ALLOW SMS ACCESS');
-    expect(find.text('SMS access is on'), findsOneWidget);
-    await tap(tester, 'NEXT >');
+    expect(find.text('Off'), findsOneWidget);
+    await tap(tester, 'Allow');
+    expect(find.text('On'), findsOneWidget);
+    expect(find.text('Allow'), findsNothing);
+    await tap(tester, 'Next');
     await tester.tap(find.byType(SwitchListTile)); // only new messages
     await settle(tester);
-    await tap(tester, 'NEXT >');
-    expect(find.text('Notification access: off'), findsOneWidget);
-    await tap(tester, 'TURN ON');
+    await tap(tester, 'Next');
+    expect(find.text('Notification access'), findsOneWidget);
+    expect(find.text('Off'), findsOneWidget);
+    await tap(tester, 'Turn on');
     expect(calls.map((c) => c.method), contains('openNotifAccess'));
     expect(calls.map((c) => c.method), isNot(contains('readSms')), reason: 'no sync while the screens are up');
 
-    await tap(tester, 'FINISH >');
+    await tap(tester, 'Finish');
     expect(find.text('Records'), findsOneWidget); // Home
     expect(find.byType(AlertDialog), findsNothing, reason: '"Import the last 6 months?" was answered');
     final from = await start(tester);
@@ -109,16 +115,16 @@ void main() {
 
   testWidgets('the last 6 months unless the user says otherwise, and back goes a page back', (tester) async {
     await open(tester);
-    await tap(tester, 'NEXT >');
-    await tap(tester, 'NEXT >');
+    await tap(tester, 'Next');
+    await tap(tester, 'Next');
     expect(find.text('Import the last 6 months?'), findsOneWidget);
     expect(find.text('This applies once SMS access is allowed.'), findsOneWidget);
     await tester.binding.handlePopRoute(); // Android's back
     await settle(tester);
     expect(find.text('Read your wallet SMS?'), findsOneWidget);
-    await tap(tester, 'NEXT >');
-    await tap(tester, 'NEXT >');
-    await tap(tester, 'FINISH >');
+    await tap(tester, 'Next');
+    await tap(tester, 'Next');
+    await tap(tester, 'Finish');
     final now = DateTime.now();
     expect(await start(tester), DateTime(now.year, now.month - 6, now.day));
     await close(tester);

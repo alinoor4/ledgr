@@ -7,7 +7,6 @@ import '../db.dart';
 import '../export.dart';
 import '../parser.dart';
 import '../sync.dart';
-import '../theme/app_colors.dart';
 import '../widgets.dart';
 import 'edit.dart';
 
@@ -21,10 +20,10 @@ const historyWhy =
     'LEDGR can read your older wallet messages once, so Analysis has history from day one. Otherwise it starts '
     'from now.';
 
-const notifAccessWhy =
-    'Payments from the NayaPay, JazzCash, Meezan and Mashreq NEO apps arrive as notifications, and a text '
-    'message that reports the same payment is normally counted once. Android warns that this access covers '
-    'every app\'s; LEDGR keeps only those four apps\' and drops the rest before reading them.';
+final notifAccessWhy =
+    'Payments from the $notifAppNames apps arrive as notifications, and a text message that reports the same '
+    'payment is normally counted once. Android warns that this access covers every app\'s; LEDGR keeps only those '
+    'apps\' and drops the rest before reading them.';
 
 const autoStartAdvice =
     'Payments stop arriving after the phone has been idle for a while? Allow LEDGR to start automatically in '
@@ -62,7 +61,7 @@ Future<void> runSync(BuildContext context, {bool quiet = false}) async {
         say(
           status.isPermanentlyDenied ? 'SMS access is off for LEDGR.' : 'SMS access was not allowed.',
           action: status.isPermanentlyDenied
-              ? const SnackBarAction(label: 'SETTINGS', onPressed: openAppSettings)
+              ? const SnackBarAction(label: 'Settings', onPressed: openAppSettings)
               : null,
         );
         return;
@@ -92,8 +91,8 @@ Future<bool> _explain(BuildContext context) async =>
         title: const Text('Read your wallet SMS?'),
         content: const Text(smsAccessWhy),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('NOT NOW')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('CONTINUE')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Not now')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue')),
         ],
       ),
     ) ??
@@ -108,8 +107,8 @@ Future<bool> _askHistory(BuildContext context) async {
           title: const Text('Import the last 6 months?'),
           content: const Text(historyWhy),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ONLY NEW')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('IMPORT')),
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Only new')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Import')),
           ],
         ),
       ) ??
@@ -183,14 +182,11 @@ class _SenderPromptState extends State<_SenderPrompt> {
               const Divider(height: 28),
               Text(s, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
               const SizedBox(height: 8),
-              SegmentedButton<bool>(
-                emptySelectionAllowed: true,
-                segments: const [
-                  ButtonSegment(value: true, label: Text('TRACK')),
-                  ButtonSegment(value: false, label: Text('IGNORE')),
-                ],
-                selected: {if (_track[s] != null) _track[s]!},
-                onSelectionChanged: (v) => setState(() => v.isEmpty ? _track.remove(s) : _track[s] = v.first),
+              PillTabs<bool?>(
+                const [(true, 'Track'), (false, 'Ignore')],
+                _track[s], // none chosen to start with: nothing in the app undoes an Ignore
+                (v) => setState(() => _track[s] = v!),
+                expand: true,
               ),
               if (_track[s] == true) ...[
                 const SizedBox(height: 12),
@@ -218,14 +214,15 @@ class _SenderPromptState extends State<_SenderPrompt> {
       actions: [
         TextButton(
           onPressed: widget.senders.every(_track.containsKey) ? () => Navigator.pop(context, _choices()) : null,
-          child: const Text('DONE'),
+          child: const Text('Done'),
         ),
       ],
     ),
   );
 }
 
-/// Sync now, paste a message, and the review queue. Opened from the side drawer.
+/// Sync now and the notification switch on a card, with what that switch lets LEDGR read folded under them; a message
+/// to paste; and the review queue. Opened from the side drawer.
 class SyncScreen extends StatelessWidget {
   const SyncScreen({super.key});
 
@@ -233,20 +230,31 @@ class SyncScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Sync')),
     body: ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.sync),
-          title: const Text('Sync now'),
-          subtitle: Text('Pulling down on any tab does the same', style: mutedStyle),
-          onTap: () => runSync(context),
-        ),
-        const NotifAccessTile(),
-        Padding(
-          padding: EdgeInsets.only(bottom: 8),
-          child: Text(autoStartAdvice, style: mutedStyle),
-        ),
+        groupCard(indent: 56, [
+          ListTile(
+            leading: const Icon(Icons.sync),
+            title: const Text('Sync now'),
+            subtitle: const Text('Pulling down on any tab does the same'),
+            onTap: () => runSync(context),
+          ),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: NotifAccessTile()),
+          ExpansionTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('About notification access'),
+            shape: const Border(), // no lines of its own when open: the card has them
+            collapsedShape: const Border(),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            children: [
+              Text(notifAccessWhy, style: mutedStyle),
+              const SizedBox(height: 8),
+              Text(autoStartAdvice, style: mutedStyle),
+            ],
+          ),
+        ]),
+        const SizedBox(height: 24),
         const _PasteBox(),
         SectionTitle(
           'Needs a look',
@@ -256,7 +264,7 @@ class SyncScreen extends StatelessWidget {
           () => db.watchReview(),
           (context, items) => items.isEmpty
               ? const EmptyState(Icons.inbox_outlined, 'Nothing to review.\nMessages LEDGR can\'t read wait here.')
-              : Column(children: [for (final i in items) _ReviewTile(i)]),
+              : groupCard(indent: 16, [for (final i in items) _ReviewTile(i)]),
         ),
       ],
     ),
@@ -272,12 +280,9 @@ class SyncScreen extends StatelessWidget {
 }
 
 /// Whether LEDGR may read notifications. Only the user can switch it on, on Android's own page; this tile opens it
-/// and looks again when the user comes back.
+/// and looks again when the user comes back. The page it is on says what is read ([notifAccessWhy]).
 class NotifAccessTile extends StatefulWidget {
-  const NotifAccessTile({super.key, this.explain = true});
-
-  /// Whether the tile says what is read (the first-run page says it itself).
-  final bool explain;
+  const NotifAccessTile({super.key});
 
   @override
   State<NotifAccessTile> createState() => _NotifAccessTileState();
@@ -312,11 +317,10 @@ class _NotifAccessTileState extends State<NotifAccessTile> with WidgetsBindingOb
   @override
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.zero,
-    isThreeLine: widget.explain,
     leading: const Icon(Icons.notifications_outlined),
-    title: Text('Notification access: ${_on ? 'on' : 'off'}'),
-    subtitle: widget.explain ? Text(notifAccessWhy, style: mutedStyle) : null,
-    trailing: TextButton(onPressed: openNotifAccess, child: Text(_on ? 'MANAGE' : 'TURN ON')),
+    title: const Text('Notification access'),
+    subtitle: Text(_on ? 'On' : 'Off'),
+    trailing: TextButton(onPressed: openNotifAccess, child: Text(_on ? 'Manage' : 'Turn on')),
   );
 }
 
@@ -326,50 +330,44 @@ class _ReviewTile extends StatelessWidget {
   final ReviewItem item;
 
   @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(top: 8),
-    elevation: 0,
-    color: AppColors.card,
-    shape: cardShape(),
-    child: ListTile(
-      onTap: () async {
-        final walletId = await _walletFor(item.sender);
-        if (!context.mounted) return;
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => EditScreen(
-              draft: Draft(
-                amountMinor: findAmount(item.body),
-                debit: !looksLikeCredit(item.body),
-                walletId: walletId,
-                at: item.receivedAt,
-                rawText: item.body,
-                sourceRef: item.sourceRef,
-                source: item.source,
-                reviewId: item.id,
-              ),
+  Widget build(BuildContext context) => ListTile(
+    onTap: () async {
+      final walletId = await _walletFor(item.sender);
+      if (!context.mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => EditScreen(
+            draft: Draft(
+              amountMinor: findAmount(item.body),
+              debit: !looksLikeCredit(item.body),
+              walletId: walletId,
+              at: item.receivedAt,
+              rawText: item.body,
+              sourceRef: item.sourceRef,
+              source: item.source,
+              reviewId: item.id,
             ),
           ),
-        );
-      },
-      title: Text('${item.sender} · ${whenLabel(item.receivedAt)}'),
-      subtitle: Text(item.body, maxLines: 4, overflow: TextOverflow.ellipsis, style: mutedStyle),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.ios_share),
-            tooltip: 'Share its layout, digits hidden',
-            onPressed: () => shareLayout(context, item.body),
-          ),
-          IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Ignore',
-            onPressed: () => (db.delete(db.reviewItems)..where((r) => r.id.equals(item.id))).go(),
-          ),
-        ],
-      ),
+        ),
+      );
+    },
+    title: Text('${item.sender} · ${whenLabel(item.receivedAt)}'),
+    subtitle: Text(item.body, maxLines: 4, overflow: TextOverflow.ellipsis),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          icon: const Icon(Icons.ios_share),
+          tooltip: 'Share its layout, digits hidden',
+          onPressed: () => shareLayout(context, item.body),
+        ),
+        IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: 'Ignore',
+          onPressed: () => (db.delete(db.reviewItems)..where((r) => r.id.equals(item.id))).go(),
+        ),
+      ],
     ),
   );
 }
@@ -457,7 +455,6 @@ class _PasteBoxState extends State<_PasteBox> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.end,
     children: [
-      const SizedBox(height: 8),
       TextField(
         controller: _text,
         maxLines: 4,
@@ -465,7 +462,7 @@ class _PasteBoxState extends State<_PasteBox> {
         decoration: const InputDecoration(labelText: 'Paste a message', hintText: 'Rs 500 sent to …'),
       ),
       const SizedBox(height: 8),
-      OutlinedButton(onPressed: _read, child: const Text('READ IT')),
+      OutlinedButton(onPressed: _read, child: const Text('Read it')),
     ],
   );
 }

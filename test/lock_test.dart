@@ -80,7 +80,7 @@ void main() {
     expect(find.text('the ledger'), findsNothing); // built underneath, but not shown
     expect(asked, 1);
 
-    await tester.tap(find.text('UNLOCK'));
+    await tester.tap(find.text('Unlock'));
     await settle(tester);
     expect(find.text('the ledger'), findsOneWidget);
     expect(find.text('LEDGR is locked'), findsNothing);

@@ -3,6 +3,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../db.dart';
 import '../sync.dart' show hasStartingPoint, setStartingPoint;
+import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets.dart';
 import 'sync.dart';
@@ -85,7 +86,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
       messenger.showSnackBar(
         const SnackBar(
           content: Text('SMS access is off for LEDGR.'),
-          action: SnackBarAction(label: 'SETTINGS', onPressed: openAppSettings),
+          action: SnackBarAction(label: 'Settings', onPressed: openAppSettings),
         ),
       );
     }
@@ -106,30 +107,44 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     ),
     1 => [
       ..._question(Icons.sms_outlined, 'Read your wallet SMS?', smsAccessWhy),
-      _smsAllowed
-          ? const ListTile(leading: Icon(Icons.check_circle_outline), title: Text('SMS access is on'))
-          : OutlinedButton(onPressed: _allowSms, child: const Text('ALLOW SMS ACCESS')),
+      groupCard([
+        ListTile(
+          leading: const Icon(Icons.sms_outlined),
+          title: const Text('SMS access'),
+          subtitle: Text(_smsAllowed ? 'On' : 'Off'),
+          trailing: _smsAllowed ? null : TextButton(onPressed: _allowSms, child: const Text('Allow')),
+        ),
+      ]),
     ],
     2 => [
       ..._question(Icons.history, 'Import the last 6 months?', historyWhy),
-      SwitchListTile(
-        title: const Text('Import the last 6 months'),
-        value: _sixMonths,
-        onChanged: (v) => setState(() => _sixMonths = v),
-      ),
-      if (!_smsAllowed)
+      groupCard([
+        SwitchListTile(
+          title: const Text('Import the last 6 months'),
+          value: _sixMonths,
+          onChanged: (v) => setState(() => _sixMonths = v),
+        ),
+      ]),
+      if (!_smsAllowed) ...[
+        const SizedBox(height: 12),
         Text('This applies once SMS access is allowed.', textAlign: TextAlign.center, style: mutedStyle),
+      ],
     ],
     _ => [
       ..._question(Icons.notifications_outlined, 'Read wallet notifications?', notifAccessWhy),
-      const NotifAccessTile(explain: false),
+      groupCard([const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: NotifAccessTile())]),
       const SizedBox(height: 16),
       Text(autoStartAdvice, style: mutedStyle),
     ],
   };
 
   List<Widget> _question(IconData icon, String title, String about) => [
-    Icon(icon, size: 72, color: Theme.of(context).colorScheme.primary),
+    Container(
+      width: 88,
+      height: 88,
+      decoration: BoxDecoration(color: AppColors.accentSoft, shape: BoxShape.circle),
+      child: Icon(icon, size: 40, color: AppColors.accent),
+    ),
     const SizedBox(height: 24),
     Text(title, textAlign: TextAlign.center, style: AppTheme.heading),
     const SizedBox(height: 12),
@@ -145,25 +160,44 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     },
     child: Scaffold(
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(mainAxisSize: MainAxisSize.min, children: _step()),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(color: AppColors.tint, borderRadius: BorderRadius.circular(20)),
+                child: Text('Step ${_page + 1} of ${_last + 1}', style: mutedStyle),
+              ),
+              const SizedBox(height: 40),
+              ..._step(),
+            ],
           ),
         ),
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: [
-              if (_page > 0) TextButton(onPressed: () => setState(() => _page--), child: const Text('BACK')),
-              const Spacer(),
-              TextButton(
-                onPressed: _page < _last ? () => setState(() => _page++) : _finish,
-                child: Text(_page < _last ? 'NEXT >' : 'FINISH >'),
-              ),
-            ],
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppColors.card,
+          border: Border(top: BorderSide(color: AppColors.border)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(15, 10, 15, 12),
+            child: Row(
+              children: [
+                if (_page > 0) ...[
+                  TextButton(onPressed: () => setState(() => _page--), child: const Text('Back')),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _page < _last ? () => setState(() => _page++) : _finish,
+                    child: Text(_page < _last ? 'Next' : 'Finish'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -1,11 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../db.dart';
-import '../theme/app_colors.dart';
-import '../theme/app_theme.dart';
 
 Future<bool> _askPhone() =>
     LocalAuthentication().authenticate(localizedReason: 'Unlock LEDGR', persistAcrossBackgrounding: true);
@@ -117,23 +116,59 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
       if (_locked)
         _enabled == null
             ? const Scaffold() // neither the ledger nor the lock screen until we know which applies
-            : Scaffold(
-                body: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.lock_outline, size: 64, color: AppColors.accent),
-                      const SizedBox(height: 16),
-                      Text('LEDGR is locked', style: Theme.of(context).textTheme.headlineSmall),
-                      const SizedBox(height: 4),
-                      Text('Your ledger stays on this phone.', style: AppTheme.paragraph),
-                      const SizedBox(height: 24),
-                      OutlinedButton.icon(
-                        onPressed: _unlock,
-                        icon: const Icon(Icons.lock_open),
-                        label: const Text('UNLOCK'),
+            : AnnotatedRegion(
+                value: SystemUiOverlayStyle.light,
+                // Dark in both themes (the reference's lock), so the colours are fixed: AppColors follows the theme.
+                child: Scaffold(
+                  body: DecoratedBox(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF2A2670), Color(0xFF0D111D)],
                       ),
-                    ],
+                    ),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 88,
+                              height: 88,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: const Color(0x1A8B8EF8),
+                                border: Border.all(color: const Color(0xFF8B8EF8), width: 1.5),
+                              ),
+                              child: const Icon(Icons.lock_outline, size: 40, color: Color(0xFF8B8EF8)),
+                            ),
+                            const SizedBox(height: 24),
+                            const Text(
+                              'LEDGR is locked',
+                              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Color(0xFFF3F5FA)),
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Your ledger stays on this phone.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 15, color: Color(0xFF97A1B5)),
+                            ),
+                            const SizedBox(height: 32),
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF5B5FEF),
+                                minimumSize: const Size(200, 52),
+                              ),
+                              onPressed: _unlock,
+                              icon: const Icon(Icons.fingerprint),
+                              label: const Text('Unlock'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),

@@ -68,10 +68,21 @@ class Period {
   /// How many days after the first [moment] falls.
   int offsetOf(DateTime moment) => _between(start, moment);
 
-  /// What the period bar says: "Jan 03 – Jan 09", "December, 2026", "Nov '20 – Jan '21", "2026".
+  /// What Analysis compares this period with: the one before it, cut, while this one is still running on [now], to as
+  /// many days as this one has begun, so a month's first week isn't set against the whole of the last month.
+  ({DateTime start, DateTime end, bool partial}) previous(DateTime now) {
+    final before = shift(-1);
+    final cut = before.day(offsetOf(now) + 1); // past its end when this period is over or the earlier one is shorter
+    final running = !now.isBefore(start) && now.isBefore(end);
+    return running && cut.isBefore(before.end)
+        ? (start: before.start, end: cut, partial: true)
+        : (start: before.start, end: before.end, partial: false);
+  }
+
+  /// What the period bar says: "Jan 03 – Jan 09", "December 2026", "Nov '20 – Jan '21", "2026".
   String get label => switch (kind) {
     PeriodKind.week => '${DateFormat('MMM dd').format(start)} – ${DateFormat('MMM dd').format(lastDay)}',
-    PeriodKind.month => DateFormat('MMMM, yyyy').format(start),
+    PeriodKind.month => DateFormat('MMMM yyyy').format(start),
     PeriodKind.threeMonths ||
     PeriodKind.sixMonths => "${DateFormat("MMM ''yy").format(start)} – ${DateFormat("MMM ''yy").format(lastDay)}",
     PeriodKind.year => '${start.year}',

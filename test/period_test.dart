@@ -28,9 +28,9 @@ void main() {
   group('a month', () {
     test('is the calendar month', () {
       final p = of(PeriodKind.month, 2026, 12, 9);
-      expect((p.start, p.end, p.days, p.label), (DateTime(2026, 12), DateTime(2027, 1), 31, 'December, 2026'));
-      expect(p.shift(1).label, 'January, 2027');
-      expect(p.shift(-12).label, 'December, 2025');
+      expect((p.start, p.end, p.days, p.label), (DateTime(2026, 12), DateTime(2027, 1), 31, 'December 2026'));
+      expect(p.shift(1).label, 'January 2027');
+      expect(p.shift(-12).label, 'December 2025');
       expect(of(PeriodKind.month, 2028, 2, 10).days, 29); // a leap year
     });
   });
@@ -66,15 +66,41 @@ void main() {
     test('stays on today while the period holds it', () {
       expect(of(PeriodKind.month, 2026, 12, 1).asKind(PeriodKind.week, today: today).label, 'Dec 06 – Dec 12');
       expect(of(PeriodKind.month, 2026, 12, 1).asKind(PeriodKind.threeMonths, today: today).label, "Oct '26 – Dec '26");
-      expect(of(PeriodKind.year, 2026, 1, 1).asKind(PeriodKind.month, today: today).label, 'December, 2026');
+      expect(of(PeriodKind.year, 2026, 1, 1).asKind(PeriodKind.month, today: today).label, 'December 2026');
     });
 
     test('goes to the last day of a past period', () {
       // November 30 is a Monday, so its week starts on the 29th.
       expect(of(PeriodKind.month, 2026, 11, 1).asKind(PeriodKind.week, today: today).label, 'Nov 29 – Dec 05');
-      expect(of(PeriodKind.year, 2025, 6, 1).asKind(PeriodKind.month, today: today).label, 'December, 2025');
-      expect(of(PeriodKind.threeMonths, 2026, 9, 1).asKind(PeriodKind.month, today: today).label, 'September, 2026');
+      expect(of(PeriodKind.year, 2025, 6, 1).asKind(PeriodKind.month, today: today).label, 'December 2025');
+      expect(of(PeriodKind.threeMonths, 2026, 9, 1).asKind(PeriodKind.month, today: today).label, 'September 2026');
     });
+  });
+
+  test('previous is the period before, cut to the days begun so far while this one runs', () {
+    final now = DateTime(2026, 12, 11, 22); // late on the 11th: the 11th counts
+    expect(of(PeriodKind.month, 2026, 12, 1).previous(now), (
+      start: DateTime(2026, 11),
+      end: DateTime(2026, 11, 12),
+      partial: true,
+    ));
+    expect(of(PeriodKind.month, 2026, 11, 1).previous(now), (
+      start: DateTime(2026, 10),
+      end: DateTime(2026, 11),
+      partial: false,
+    )); // over: all of October
+    // March 30 is past the end of February, so all of February
+    expect(of(PeriodKind.month, 2027, 3, 1).previous(DateTime(2027, 3, 30)), (
+      start: DateTime(2027, 2),
+      end: DateTime(2027, 3),
+      partial: false,
+    ));
+    // Tuesday the 8th: Sunday to Tuesday of the week before
+    expect(of(PeriodKind.week, 2026, 12, 8).previous(DateTime(2026, 12, 8)), (
+      start: DateTime(2026, 11, 29),
+      end: DateTime(2026, 12, 2),
+      partial: true,
+    ));
   });
 
   test('day and offsetOf count dates, whatever the time of day', () {

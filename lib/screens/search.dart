@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../db.dart';
 import '../money.dart';
 import '../sync.dart' show pairTransfers;
+import '../theme/app_colors.dart';
 import '../widgets.dart';
 import 'records.dart';
 
@@ -43,6 +44,7 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
+  static final _round = OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none);
   final _query = TextEditingController();
   String? _type;
   int? _wallet;
@@ -56,18 +58,29 @@ class _SearchScreenState extends State<SearchScreen> {
 
   /// A drop-down of [items] by id, with [all] first for no filter.
   Widget _pick(String all, List<(int, String)> items, int? value, ValueChanged<int?> onChanged) => Expanded(
-    child: DropdownButton<int?>(
-      isExpanded: true,
-      value: value,
-      items: [
-        DropdownMenuItem(value: null, child: Text(all)),
-        for (final (id, name) in items)
-          DropdownMenuItem(
-            value: id,
-            child: Text(name, overflow: TextOverflow.ellipsis),
-          ),
-      ],
-      onChanged: (v) => setState(() => onChanged(v)),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: DropdownButton<int?>(
+        isExpanded: true,
+        underline: const SizedBox.shrink(),
+        borderRadius: BorderRadius.circular(14),
+        dropdownColor: AppColors.card,
+        value: value,
+        items: [
+          DropdownMenuItem(value: null, child: Text(all)),
+          for (final (id, name) in items)
+            DropdownMenuItem(
+              value: id,
+              child: Text(name, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (v) => setState(() => onChanged(v)),
+      ),
     ),
   );
 
@@ -77,7 +90,13 @@ class _SearchScreenState extends State<SearchScreen> {
       title: TextField(
         controller: _query,
         autofocus: true,
-        decoration: const InputDecoration(hintText: 'Search records', border: InputBorder.none),
+        decoration: InputDecoration(
+          hintText: 'Search records',
+          prefixIcon: const Icon(Icons.search),
+          isDense: true,
+          enabledBorder: _round,
+          focusedBorder: _round,
+        ),
         onChanged: (_) => setState(() {}),
       ),
       actions: [
@@ -91,24 +110,13 @@ class _SearchScreenState extends State<SearchScreen> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Column(
             children: [
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final (type, label) in const [
-                    (null, 'All'),
-                    ('expense', 'Expense'),
-                    ('income', 'Income'),
-                    ('transfer', 'Transfer'),
-                  ])
-                    ChoiceChip(
-                      showCheckmark: false, // with it, and wider labels, four chips need two lines on a 360 dp phone
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      label: Text(label),
-                      selected: _type == type,
-                      onSelected: (_) => setState(() => _type = type),
-                    ),
-                ],
+              PillTabs<String?>(
+                const [(null, 'All'), ('expense', 'Expense'), ('income', 'Income'), ('transfer', 'Transfer')],
+                _type,
+                (t) => setState(() => _type = t),
+                expand: true,
               ),
+              const SizedBox(height: 10),
               Live(
                 () => db.select(db.wallets).watch(),
                 (context, wallets) => Live(
@@ -116,10 +124,13 @@ class _SearchScreenState extends State<SearchScreen> {
                   (context, categories) => Row(
                     children: [
                       _pick('All wallets', [for (final w in wallets) (w.id, w.name)], _wallet, (v) => _wallet = v),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: 10),
                       _pick(
                         'All categories',
-                        [for (final c in categories) (c.id, c.name)],
+                        [
+                          for (final c in categories)
+                            if (c.type != 'both') (c.id, c.name), // the Transfer pill finds transfers
+                        ],
                         _category,
                         (v) => _category = v,
                       ),

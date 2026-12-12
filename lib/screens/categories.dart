@@ -7,61 +7,121 @@ import '../theme/app_colors.dart';
 import '../theme/category_icons.dart';
 import '../widgets.dart';
 
-/// Every category with this month's totals, in MyMoney's sections (Income, then Expense; Transfers, which serves both,
-/// last), under the wallets banner; then the merchants LEDGR learned from "Always use this category", where that choice
-/// can be undone. The built-in eight can't be changed: the categoriser and the add form find Other, Income and the
-/// rest by name.
-class CategoriesScreen extends StatelessWidget {
+/// The categories on two tabs, Expense and Income (Transfers, which serves both, ends each), with this month's totals;
+/// then the merchants LEDGR learned from "Always use this category", where that choice can be undone. The built-in
+/// eight can't be changed: the categoriser and the add form find Other, Income and the rest by name.
+class CategoriesScreen extends StatefulWidget {
   const CategoriesScreen({super.key});
 
-  static const _sections = [
-    ('Income categories', 'income'),
-    ('Expense categories', 'expense'),
-    ('Between your wallets', 'both'),
-  ];
+  @override
+  State<CategoriesScreen> createState() => _CategoriesScreenState();
+}
+
+class _CategoriesScreenState extends State<CategoriesScreen> {
+  var _type = 'expense'; // the tab: 'expense' or 'income'
+
+  Future<void> _add() async {
+    final saved = await openCategoryForm(context, type: _type);
+    if (saved != null && mounted) setState(() => _type = saved); // the tab it went to, if the form changed it
+  }
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) => ListView(
+    physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
     children: [
-      const AllWalletsBanner(), // pinned: only the list below scrolls
-      Expanded(
-        child: Live(
-          () {
-            final (from, to) = monthRange(DateTime.now());
-            return db.watchCategoryTotals(from, to);
-          },
-          (context, list) => ListView(
-            physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), // room for the + button over the last row
-            children: [
-              for (final (title, type) in _sections) ...[
-                if (list.any((t) => t.category.type == type)) SectionTitle(title),
-                for (final t in list)
-                  if (t.category.type == type) _CategoryTile(t.category, t.spent, t.received),
-              ],
-              const SectionTitle('Learned merchants'),
-              Live(
-                () => db.watchLearned(),
-                (context, learned) => learned.isEmpty
-                    ? Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: Text(
-                          'None yet. Change a transaction\'s category and tick "Always use this category" to teach LEDGR a merchant.',
-                          style: mutedStyle,
-                        ),
-                      )
-                    : Column(children: [for (final l in learned) _LearnedTile(l.merchant, l.category)]),
-              ),
-            ],
-          ),
+      PillTabs<String>(
+        const [('expense', 'Expense'), ('income', 'Income')],
+        _type,
+        (t) => setState(() => _type = t),
+        fills: {'expense': AppColors.expensePill, 'income': AppColors.incomePill},
+        expand: true,
+      ),
+      SectionTitle(
+        _type == 'income' ? 'Income categories' : 'Expense categories',
+        action: TextButton.icon(
+          onPressed: _add,
+          icon: const Icon(Icons.add, size: 20),
+          label: const Text('Add category'),
         ),
+      ),
+      Live(
+        () {
+          final (from, to) = monthRange(DateTime.now());
+          return db.watchCategoryTotals(from, to);
+        },
+        (context, list) {
+          // Transfers ('both') is LEDGR's own mark for money between the user's wallets, not a category (MyMoney's way).
+          final shown = [
+            for (final t in list)
+              if (t.category.type == _type) t,
+          ];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              groupCard([for (final t in shown) _CategoryRow(t.category, t.spent, t.received)]),
+              if (shown.any((t) => t.spent > 0 || t.received > 0))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text('Amounts are for this month.', style: mutedStyle),
+                ),
+            ],
+          );
+        },
+      ),
+      const SectionTitle('Learned merchants'),
+      Live(
+        () => db.watchLearned(),
+        (context, learned) => learned.isEmpty
+            ? Text(
+                'None yet. Change a transaction\'s category and tick "Always use this category" to teach LEDGR a merchant.',
+                style: mutedStyle,
+              )
+            : groupCard([
+                for (final l in learned)
+                  _row(l.category, l.merchant, '→ ${l.category.name}', [
+                    IconButton(
+                      onPressed: () => db.forgetMerchant(l.merchant), // easy to teach again, so no question first
+                      icon: Icon(Icons.delete_outline, color: AppColors.muted),
+                      tooltip: 'Forget "${l.merchant}"',
+                    ),
+                  ]),
+              ]),
       ),
     ],
   );
 }
 
-class _CategoryTile extends StatelessWidget {
-  const _CategoryTile(this.category, this.spent, this.received);
+/// A row of this screen's cards: [category]'s disc, [title] over a muted [subtitle], then [trailing], which ends in
+/// something 48 high (a button, or the space of one) so that every row is as tall.
+Widget _row(Category category, String title, String? subtitle, List<Widget> trailing) => Padding(
+  padding: const EdgeInsets.fromLTRB(14, 6, 2, 6),
+  child: Row(
+    children: [
+      CategoryDisc(category),
+      const SizedBox(width: 14),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.text),
+            ),
+            if (subtitle != null) Text(subtitle, style: mutedStyle),
+          ],
+        ),
+      ),
+      ...trailing,
+    ],
+  ),
+);
+
+/// A category with what went out of it and came into it this month. The user's own have a menu.
+class _CategoryRow extends StatelessWidget {
+  const _CategoryRow(this.category, this.spent, this.received);
   final Category category;
   final int spent;
   final int received;
@@ -69,63 +129,44 @@ class _CategoryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final builtIn = isSeededCategory(category);
-    return Card(
-      margin: const EdgeInsets.only(top: 8),
-      elevation: 0,
-      color: AppColors.card,
-      shape: cardShape(),
-      child: ListTile(
-        leading: CategoryDisc(category),
-        title: Text(category.name),
-        subtitle: builtIn ? Text('Built in', style: mutedStyle) : null,
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Column(
-              mainAxisSize: MainAxisSize.min,
+    return _row(category, category.name, builtIn ? 'Built in' : null, [
+      if (spent > 0 || received > 0)
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 120), // a big sum shrinks; the name keeps room
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (spent > 0) Text('-${formatMinor(spent)}', style: TextStyle(color: AppColors.expense)),
-                if (received > 0) Text('+${formatMinor(received)}', style: TextStyle(color: AppColors.income)),
+                if (spent > 0)
+                  Text(
+                    '-${formatMinor(spent)}',
+                    style: TextStyle(color: AppColors.expense, fontWeight: FontWeight.w700),
+                  ),
+                if (received > 0)
+                  Text(
+                    '+${formatMinor(received)}',
+                    style: TextStyle(color: AppColors.income, fontWeight: FontWeight.w700),
+                  ),
               ],
             ),
-            // The built-in ones have no menu; the space keeps their amounts in line with the others.
-            builtIn
-                ? const SizedBox(width: 48)
-                : PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_horiz),
-                    tooltip: 'More',
-                    onSelected: (what) =>
-                        what == 'edit' ? showCategoryDialog(context, category) : _confirmDelete(context, category),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('Edit')),
-                      PopupMenuItem(value: 'delete', child: Text('Delete')),
-                    ],
-                  ),
-          ],
+          ),
         ),
-      ),
-    );
+      // The built-in ones have no menu; the space keeps their amounts in line with the others.
+      builtIn
+          ? const SizedBox.square(dimension: 48)
+          : PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert, color: AppColors.muted),
+              tooltip: 'More',
+              onSelected: (what) =>
+                  what == 'edit' ? openCategoryForm(context, category: category) : _confirmDelete(context, category),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'edit', child: Text('Edit')),
+                PopupMenuItem(value: 'delete', child: Text('Delete')),
+              ],
+            ),
+    ]);
   }
-}
-
-class _LearnedTile extends StatelessWidget {
-  const _LearnedTile(this.merchant, this.category);
-  final String merchant;
-  final Category category;
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: CategoryDisc(category, size: 32),
-    title: Text(merchant),
-    subtitle: Text('→ ${category.name}', style: mutedStyle),
-    trailing: IconButton(
-      onPressed: () => db.forgetMerchant(merchant), // easy to teach again, so no question first
-      icon: const Icon(Icons.delete_outline),
-      tooltip: 'Forget "$merchant"',
-    ),
-  );
 }
 
 Future<void> _confirmDelete(BuildContext context, Category category) async {
@@ -137,30 +178,37 @@ Future<void> _confirmDelete(BuildContext context, Category category) async {
         'Money out moves to Other and money in to Income, its learned merchants move with it, and its budgets are removed.',
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
-        TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('DELETE')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(context, true),
+          style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+          child: const Text('Delete'),
+        ),
       ],
     ),
   );
   if (sure == true) await db.deleteCategory(category.id);
 }
 
-/// The add dialog, or the edit dialog for one of the user's own [category].
-Future<void> showCategoryDialog(BuildContext context, [Category? category]) =>
-    showDialog<void>(context: context, builder: (_) => _CategoryDialog(category));
+/// Add category, starting on [type] (the tab it was opened from), or Edit category for one of the user's own
+/// [category]: a page like the wallet form. Returns the saved category's type, or null when nothing was saved.
+Future<String?> openCategoryForm(BuildContext context, {Category? category, String type = 'expense'}) =>
+    Navigator.push(context, MaterialPageRoute<String>(builder: (_) => _CategoryForm(category, type)));
 
-class _CategoryDialog extends StatefulWidget {
-  const _CategoryDialog(this.category);
+class _CategoryForm extends StatefulWidget {
+  const _CategoryForm(this.category, this.type);
   final Category? category;
+  final String type;
 
   @override
-  State<_CategoryDialog> createState() => _CategoryDialogState();
+  State<_CategoryForm> createState() => _CategoryFormState();
 }
 
-class _CategoryDialogState extends State<_CategoryDialog> {
-  late final _name = TextEditingController(text: widget.category?.name ?? '');
-  late String _icon = widget.category?.icon ?? 'category';
-  var _type = 'expense'; // chosen when adding; an existing category keeps its type
+class _CategoryFormState extends State<_CategoryForm> {
+  late final Category? _old = widget.category;
+  late final _name = TextEditingController(text: _old?.name ?? '');
+  late String _icon = _old?.icon ?? 'category';
+  late String _type = _old?.type ?? widget.type; // chosen when adding; a category keeps it
   String? _error;
 
   @override
@@ -171,7 +219,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
 
   Future<void> _save() async {
     final name = _name.text.trim();
-    final id = widget.category?.id;
+    final id = _old?.id;
     final taken = name.isNotEmpty && await db.categoryNameTaken(name, exceptId: id);
     if (!mounted) return;
     if (name.isEmpty || taken) {
@@ -179,64 +227,86 @@ class _CategoryDialogState extends State<_CategoryDialog> {
       return;
     }
     await (id == null ? db.addCategory(name, _icon, type: _type) : db.editCategory(id, name, _icon));
-    if (mounted) Navigator.pop(context);
+    if (mounted) Navigator.pop(context, _type);
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.category == null ? 'Add category' : 'Edit category'),
-    scrollable: true, // the keyboard leaves little room
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(leading: const CloseButton(), title: Text(_old == null ? 'Add category' : 'Edit category')),
+    body: Column(
       children: [
-        if (widget.category == null) ...[
-          Text('Type', style: mutedStyle),
-          const SizedBox(height: 4),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'income', label: Text('INCOME')),
-              ButtonSegment(value: 'expense', label: Text('EXPENSE')),
-            ],
-            selected: {_type},
-            onSelectionChanged: (s) => setState(() => _type = s.first),
-          ),
-          const SizedBox(height: 16),
-        ],
-        TextField(
-          controller: _name,
-          autofocus: true,
-          textCapitalization: TextCapitalization.sentences,
-          inputFormatters: [LengthLimitingTextInputFormatter(24)],
-          decoration: InputDecoration(labelText: 'Name', errorText: _error),
-          onChanged: (_) => setState(() => _error = null),
-        ),
-        const SizedBox(height: 16),
-        Text('Icon', style: mutedStyle),
-        Wrap(
-          children: [
-            for (final key in categoryStyles.keys)
-              IconButton(
-                tooltip: key.replaceAll('_', ' '),
-                onPressed: () => setState(() => _icon = key),
-                style: IconButton.styleFrom(
-                  shape: CircleBorder(
-                    side: BorderSide(color: key == _icon ? AppColors.accent : Colors.transparent, width: 2),
-                  ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            children: [
+              if (_old == null) ...[
+                PillTabs<String>(
+                  const [('expense', 'Expense'), ('income', 'Income')],
+                  _type,
+                  (t) => setState(() => _type = t),
+                  fills: {'expense': AppColors.expensePill, 'income': AppColors.incomePill},
+                  expand: true,
                 ),
-                // The disc wants a Category and reads only its icon key.
-                icon: CategoryDisc(
-                  Category(id: 0, name: key, icon: key, excludeFromTotals: false, type: 'expense'),
-                  size: 32,
+                const SizedBox(height: 16),
+              ],
+              TextField(
+                controller: _name,
+                autofocus: _old == null,
+                textCapitalization: TextCapitalization.sentences,
+                inputFormatters: [LengthLimitingTextInputFormatter(24)],
+                decoration: InputDecoration(labelText: 'Name', errorText: _error),
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 20, bottom: 8),
+                child: Text(
+                  'Icon',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text),
                 ),
               ),
-          ],
+              GridView.count(
+                crossAxisCount: 6,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (final key in categoryStyles.keys)
+                    IconButton(
+                      tooltip: key.replaceAll('_', ' '),
+                      isSelected: key == _icon,
+                      onPressed: () => setState(() => _icon = key),
+                      style: IconButton.styleFrom(
+                        shape: CircleBorder(
+                          side: BorderSide(color: key == _icon ? AppColors.accent : Colors.transparent, width: 2),
+                        ),
+                      ),
+                      // The disc wants a Category and reads only its icon key.
+                      icon: CategoryDisc(
+                        Category(id: 0, name: key, icon: key, excludeFromTotals: false, type: 'expense'),
+                        size: 36,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: AppColors.card,
+            border: Border(top: BorderSide(color: AppColors.border)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(15, 10, 15, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(onPressed: _save, child: const Text('Save')),
+              ),
+            ),
+          ),
         ),
       ],
     ),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('CANCEL')),
-      TextButton(onPressed: _save, child: const Text('SAVE')),
-    ],
   );
 }

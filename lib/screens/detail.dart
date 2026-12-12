@@ -30,7 +30,7 @@ Future<void> showRecord(BuildContext context, TxRow row, TxRow? other) {
       ('From', debit ? row.wallet.name : other.wallet.name),
       ('To', debit ? other.wallet.name : row.wallet.name),
     ],
-    ('Category', row.category.name),
+    if (row.category.type != 'both') ('Category', row.category.name), // a transfer has none
     if (other == null && t.counterparty != null) ('Name', t.counterparty!),
     if ((t.note ?? '').isNotEmpty) ('Note', t.note!),
     ('When', DateFormat('EEE, MMM d, yyyy · h:mm a').format(t.occurredAt)),
@@ -41,22 +41,26 @@ Future<void> showRecord(BuildContext context, TxRow row, TxRow? other) {
     builder: (context) => AlertDialog(
       title: Row(
         children: [
-          CategoryDisc(row.category),
-          const SizedBox(width: 12),
+          CategoryDisc(row.category, size: 48),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  row.category.name == 'Transfers' ? 'TRANSFER' : (debit ? 'EXPENSE' : 'INCOME'),
-                  style: Theme.of(context).textTheme.labelSmall,
+                  row.category.name == 'Transfers' ? 'Transfer' : (debit ? 'Expense' : 'Income'),
+                  style: mutedStyle.copyWith(fontWeight: FontWeight.w600),
                 ),
-                Text(
-                  other == null ? '${debit ? '-' : '+'}${formatMinor(t.amountMinor)}' : formatMinor(t.amountMinor),
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w600,
-                    color: other != null ? AppColors.text : (debit ? AppColors.expense : AppColors.income),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    other == null ? '${debit ? '-' : '+'}${formatMinor(t.amountMinor)}' : formatMinor(t.amountMinor),
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: other != null ? AppColors.text : (debit ? AppColors.expense : AppColors.income),
+                    ),
                   ),
                 ),
               ],
@@ -71,35 +75,53 @@ Future<void> showRecord(BuildContext context, TxRow row, TxRow? other) {
           children: [
             for (final (label, value) in lines)
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Text.rich(
                   TextSpan(
                     children: [
-                      TextSpan(text: '$label: ', style: mutedStyle),
+                      TextSpan(text: '$label: ', style: mutedStyle.copyWith(fontSize: 14)),
                       TextSpan(text: value),
                     ],
                   ),
+                  style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text),
                 ),
               ),
             for (final l in legs)
-              if (l.tx.rawText != null) SelectableText(l.tx.rawText!, style: mutedStyle),
+              if (l.tx.rawText != null)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: AppColors.tint, borderRadius: BorderRadius.circular(12)),
+                  child: SelectableText(l.tx.rawText!, style: mutedStyle.copyWith(height: 1.45)),
+                ),
           ],
         ),
       ),
+      actionsAlignment: MainAxisAlignment.spaceBetween, // Delete apart at the left, out of the way of Edit
       actions: [
-        TextButton(
+        IconButton(
+          color: AppColors.expense,
           onPressed: () async {
             final linked = await transferPeer(db, t) != null;
             if (!context.mounted) return;
             if (await confirmDelete(context, t, linked: linked) && context.mounted) Navigator.pop(context);
           },
-          child: const Text('DELETE'),
+          icon: const Icon(Icons.delete_outline),
+          tooltip: 'Delete',
         ),
-        TextButton(
-          onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => EditScreen(row: row))),
-          child: const Text('EDIT'),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => EditScreen(row: row))),
+              child: const Text('Edit'),
+            ),
+          ],
         ),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('CLOSE')),
       ],
     ),
   );

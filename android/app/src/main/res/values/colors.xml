@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window behind LEDGR until Flutter draws: AppColors.background, light.
+         shortcut: Android picks this by the phone's dark mode, not LEDGR's Theme setting, so Dark on a light phone
+         starts with a light flash; save the setting where MainActivity can read it if that bothers anyone. -->
+    <color name="splash">#F6F8FC</color>
+    <color name="ic_launcher_background">#4F46E5</color> <!-- AppColors.primary, light -->
+</resources>

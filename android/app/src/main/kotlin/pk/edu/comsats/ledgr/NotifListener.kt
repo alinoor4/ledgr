@@ -79,13 +79,26 @@ class NotifListener : NotificationListenerService() {
         @Volatile var connected = false
             private set
 
-        // The 'notif' providers in parser.dart (NayaPay, JazzCash, Meezan, Mashreq NEO), kept in step by hand: this
-        // service runs without Dart. shortcut: SadaPay's package id isn't known yet (plan, Section 4); add it once seen.
+        // The 'notif' providers in parser.dart, kept in step by hand (this service runs without Dart; sync_test checks
+        // that every one is here).
         private val WALLET_APPS = setOf(
             "com.nayapay.app",
             "com.techlogix.mobilinkcustomer",
             "com.ofss.tx.meezan",
+            "invo8.meezan.mb",
             "com.mashreq.pakistan",
+            "pk.com.telenor.phoenix",
+            "com.sadapay.app",
+            "pk.upaisa.com",
+            "com.hbl.android.hblmobilebanking",
+            "app.com.brd",
+            "com.mcb.mcblive",
+            "com.base.bankalfalah",
+            "com.paysys.nbpdigital",
+            "com.JSBL.bank",
+            "com.alhabib.digitalapp",
+            "com.avanza.ambitwizhmb",
+            "com.scb.pk.bmw",
         )
 
         // A code written right next to its word ("OTP is 482913", "482913 is your OTP"), and nothing looser: a

@@ -166,12 +166,36 @@ final providers = [
     ],
     channel: 'notif',
   ),
-  // The banks' own apps, from the phone's package list: unconfirmed until one of their notifications arrives. Their
-  // SMS providers' keys and names, so a bank's wallet is one wallet and importMessages can check a notification
-  // against the text that reports the same payment.
-  Provider('meezan', 'Meezan', ['com.ofss.tx.meezan'], [], channel: 'notif'),
+  // The banks' own apps. Their SMS providers' keys and names, so a bank's wallet is one wallet and importMessages can
+  // check a notification against the text that reports the same payment. Meezan: com.ofss.tx.meezan came from the
+  // first phone's package list, invo8.meezan.mb is the one Meezan's website links on Google Play (Dec 12).
+  Provider('meezan', 'Meezan', ['com.ofss.tx.meezan', 'invo8.meezan.mb'], [], channel: 'notif'),
   Provider('mashreq', 'Mashreq NEO', ['com.mashreq.pakistan'], [], channel: 'notif'),
+  // Pakistan's other banks and wallets (added Dec 12), each id checked against its Google Play page or the bank's own
+  // link to it. No templates until real samples arrive: a notification of theirs with an amount waits in review.
+  // shortcut: HBL's id is unconfirmed (its Play page came back empty); a wrong id only never matches.
+  for (final (key, name, package) in [
+    ('easypaisa', 'Easypaisa', 'pk.com.telenor.phoenix'),
+    ('sadapay', 'SadaPay', 'com.sadapay.app'),
+    ('upaisa', 'UPaisa', 'pk.upaisa.com'),
+    ('hbl', 'HBL', 'com.hbl.android.hblmobilebanking'),
+    ('ubl', 'UBL', 'app.com.brd'),
+    ('mcb', 'MCB', 'com.mcb.mcblive'),
+    ('alfalah', 'Bank Alfalah', 'com.base.bankalfalah'),
+    ('nbp', 'NBP', 'com.paysys.nbpdigital'),
+    ('jsbank', 'JS Bank', 'com.JSBL.bank'),
+    ('alhabib', 'Bank AL Habib', 'com.alhabib.digitalapp'),
+    ('habibmetro', 'HabibMetro', 'com.avanza.ambitwizhmb'),
+    ('scb', 'Standard Chartered', 'com.scb.pk.bmw'),
+  ])
+    Provider(key, name, [package], [], channel: 'notif'),
 ];
+
+/// The apps whose notifications LEDGR reads, as the screens name them: "NayaPay, JazzCash, … and Standard Chartered".
+final notifAppNames = () {
+  final names = {for (final p in providers) if (p.channel == 'notif') p.name}.toList();
+  return '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+}();
 
 /// Senders LEDGR never tracks: network promos and SIM-balance notices, and `7220`, a bank the user
 /// chose to skip. Known, so they never trigger the first-time prompt, and never read, so their text
@@ -185,13 +209,14 @@ Provider? providerFor(String sender) {
   return null;
 }
 
-// "Rs", "Rs." or "PKR" before a number. \b keeps words that merely end in "rs" ("yours 5") out.
-final _rupees = RegExp(r'\b(?:rs\.?|pkr)\s*,?\s*(\d[\d,]*(?:\.\d{1,2})?)', caseSensitive: false);
+/// "Rs", "Rs." or "PKR" before a number: the only digits the sample export keeps (export.dart). \b keeps words that
+/// merely end in "rs" ("yours 5") out.
+final rupeeAmounts = RegExp(r'\b(?:rs\.?|pkr)\s*,?\s*(\d[\d,]*(?:\.\d{1,2})?)', caseSensitive: false);
 final _foreign = RegExp(r'\b(?:usd|eur|gbp|aed|sar)\s*\.?\s*\d', caseSensitive: false);
 
 /// The first rupee amount in [body], in paisa. A foreign amount is not read: it would be wrong.
 int? findAmount(String body) {
-  final m = _rupees.firstMatch(body);
+  final m = rupeeAmounts.firstMatch(body);
   return m == null ? null : parseMinor(m[1]!);
 }
 
@@ -210,7 +235,7 @@ int? findTotal(String body) {
 }
 
 /// Whether an unmatched message is worth a look in the review queue.
-bool mentionsAmount(String body) => _rupees.hasMatch(body) || _foreign.hasMatch(body);
+bool mentionsAmount(String body) => rupeeAmounts.hasMatch(body) || _foreign.hasMatch(body);
 
 /// Whether an unparsed message reads as money coming in (the form it fills defaults to an expense).
 bool looksLikeCredit(String text) => RegExp(r'received|credited', caseSensitive: false).hasMatch(text);
