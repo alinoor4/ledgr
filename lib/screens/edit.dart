@@ -76,8 +76,8 @@ Future<bool> confirmDelete(BuildContext context, Tx tx, {required bool linked}) 
 }
 
 /// Add a transaction (optionally prefilled from a [draft]), or edit and delete [row]: MyMoney's add screen, with its
-/// Expense | Income | Transfer switch and calculator keypad. The keypad's sum is worked out by evalMinor, so the
-/// amount is stored as integer paisa. A transfer is two linked rows (saveTransfer in sync.dart).
+/// Expense | Income | Transfer switch and a number keypad (no operators: the user's choice). The amount is stored as
+/// integer paisa. A transfer is two linked rows (saveTransfer in sync.dart).
 class EditScreen extends StatefulWidget {
   const EditScreen({super.key, this.row, this.draft});
   final TxRow? row;
@@ -143,17 +143,17 @@ class _EditForm extends StatefulWidget {
   State<_EditForm> createState() => _EditFormState();
 }
 
-// MyMoney's keypad: the operators down the left, = at the bottom right.
+// Digits only; 0 takes two keys' width.
 const _keys = [
-  ['+', '7', '8', '9'],
-  ['−', '4', '5', '6'],
-  ['×', '1', '2', '3'],
-  ['÷', '0', '.', '='],
+  ['7', '8', '9'],
+  ['4', '5', '6'],
+  ['1', '2', '3'],
+  ['0', '.'],
 ];
-const _spoken = {'+': 'plus', '−': 'minus', '×': 'times', '÷': 'divided by', '.': 'point', '=': 'equals'};
+const _spoken = {'.': 'point'};
 
 class _EditFormState extends State<_EditForm> {
-  late String _sum; // what the keypad typed: "450", "450+120.5"
+  late String _sum; // what the keypad typed: "450", "120.5"
   late final _note = TextEditingController(text: widget.row?.tx.note ?? widget.draft?.note ?? '');
   late final String? _counterparty = widget.row?.tx.counterparty ?? widget.draft?.counterparty;
   late bool _transfer = widget.peer != null;
@@ -166,7 +166,7 @@ class _EditFormState extends State<_EditForm> {
   late final int _firstCategoryId; // to tell when the user changes it
   late DateTime _at = widget.row?.tx.occurredAt ?? widget.draft?.at ?? DateTime.now();
   bool _always = false; // "always use this category for <counterparty>"
-  String? _error; // why the last SAVE or = didn't go through
+  String? _error; // why the last Save didn't go through
 
   @override
   void initState() {
@@ -177,7 +177,7 @@ class _EditFormState extends State<_EditForm> {
     _firstCategoryId = _categoryId;
   }
 
-  /// The user's own choice for this merchant, then the keywords, then Other (Income for money in).
+  /// The user's own choice for this merchant, then the keywords, then Other (Other income for money in).
   int _suggestedCategory() {
     final name = categoryName(_debit ? 'debit' : 'credit', widget.draft?.counterparty, widget.merchants);
     return _categories.firstWhere((c) => c.name == name).id;
@@ -189,7 +189,7 @@ class _EditFormState extends State<_EditForm> {
     super.dispose();
   }
 
-  int _defaultCategory(bool debit) => _categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Income')).id;
+  int _defaultCategory(bool debit) => _categories.firstWhere((c) => c.name == (debit ? 'Other' : 'Other income')).id;
 
   String get _direction => _debit ? 'debit' : 'credit';
 
@@ -219,19 +219,11 @@ class _EditFormState extends State<_EditForm> {
     if (t != null) setState(() => _at = DateTime(_at.year, _at.month, _at.day, t.hour, t.minute));
   }
 
-  /// One keypad key. A number takes up to 9 digits and 2 decimals, a second operator replaces the first, and = works
-  /// the sum out (evalMinor).
+  /// One keypad key. The amount takes up to 9 digits and 2 decimals.
   void _press(String k) => setState(() {
     _error = null;
-    if (k == '=') {
-      _error = _amountError;
-      if (_error == null) _sum = plainMinor(evalMinor(_sum)!);
-      return;
-    }
-    final number = RegExp(r'[\d.]*$').firstMatch(_sum)![0]!; // the one being typed
-    if ('+−×÷'.contains(k)) {
-      if (_sum.isNotEmpty) _sum = (number.isEmpty ? _sum.substring(0, _sum.length - 1) : _sum) + k;
-    } else if (k == '.') {
+    final number = _sum;
+    if (k == '.') {
       if (!number.contains('.')) _sum += number.isEmpty ? '0.' : '.';
     } else if (number == '0') {
       _sum = _sum.substring(0, _sum.length - 1) + k;
@@ -245,12 +237,11 @@ class _EditFormState extends State<_EditForm> {
     if (_sum.isNotEmpty) _sum = _sum.substring(0, _sum.length - 1);
   });
 
-  /// Why the keypad's sum can't be saved, or null.
-  String? get _amountError {
-    final minor = evalMinor(_sum);
-    if (minor == null) return 'Enter an amount like 250 or 250.50';
-    return minor < 0 ? 'The amount must be more than zero' : checkAmount(plainMinor(minor));
-  }
+  /// What was typed, without a dot left at its end ("12." is 12).
+  String get _typed => _sum.endsWith('.') ? _sum.substring(0, _sum.length - 1) : _sum;
+
+  /// Why the typed amount can't be saved, or null.
+  String? get _amountError => checkAmount(_typed);
 
   Future<void> _save() async {
     final error =
@@ -262,7 +253,7 @@ class _EditFormState extends State<_EditForm> {
       setState(() => _error = error);
       return;
     }
-    final minor = evalMinor(_sum)!;
+    final minor = parseMinor(_typed)!;
     final note = _note.text.trim();
     final row = widget.row;
     final draft = widget.draft;
@@ -473,11 +464,10 @@ class _EditFormState extends State<_EditForm> {
 
   /// A keypad key: a digit plain, an operator (and =) on a tint, as MyMoney shades them.
   Widget _key(String k) {
-    final op = !'0123456789.'.contains(k);
     return Padding(
       padding: const EdgeInsets.all(3),
       child: Material(
-        color: op ? AppColors.accentSoft : AppColors.card,
+        color: AppColors.card,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: () => _press(k),
@@ -488,11 +478,7 @@ class _EditFormState extends State<_EditForm> {
               child: Text(
                 k,
                 semanticsLabel: _spoken[k],
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                  color: op ? AppColors.accent : AppColors.text,
-                ),
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: AppColors.text),
               ),
             ),
           ),
@@ -637,7 +623,10 @@ class _EditFormState extends State<_EditForm> {
                 padding: const EdgeInsets.fromLTRB(9, 6, 9, 0),
                 child: Column(
                   children: [
-                    for (final keys in _keys) Row(children: [for (final k in keys) Expanded(child: _key(k))]),
+                    for (final keys in _keys)
+                      Row(
+                        children: [for (final k in keys) Expanded(flex: k == '0' ? 2 : 1, child: _key(k))],
+                      ),
                     IntrinsicHeight(
                       child: Row(
                         children: [

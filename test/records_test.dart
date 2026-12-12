@@ -3,12 +3,14 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledgr/db.dart';
 import 'package:ledgr/money.dart';
 import 'package:ledgr/screens/edit.dart';
 import 'package:ledgr/screens/records.dart';
 import 'package:ledgr/screens/search.dart';
+import 'package:ledgr/screens/sync.dart';
 import 'package:ledgr/sync.dart';
 import 'package:ledgr/theme/app_theme.dart';
 import 'package:ledgr/widgets.dart';
@@ -45,7 +47,7 @@ void main() {
             walletId: nayapay,
             direction: 'credit',
             amountMinor: 50000,
-            categoryId: cat['Income']!,
+            categoryId: cat['Other income']!,
             occurredAt: DateTime.now().subtract(const Duration(hours: 1)),
             source: 'notif',
             counterparty: const Value('Ahmed'),
@@ -145,11 +147,39 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('messages waiting for a look float over Records, and a tap opens Sync', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    for (final name in ['ledgr/native', 'flutter.baseflow.com/permissions/methods']) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null); // Sync asks the phone
+      addTearDown(() => messenger.setMockMethodCallHandler(MethodChannel(name), null));
+    }
+    await show(tester, const Scaffold(body: RecordsScreen()));
+    expect(find.textContaining('need'), findsNothing);
+    await tester.runAsync(
+      () => d
+          .into(d.reviewItems)
+          .insert(
+            ReviewItemsCompanion.insert(
+              source: 'sms',
+              sourceRef: 'r1',
+              sender: '8079',
+              body: 'PKR 100 something',
+              receivedAt: DateTime.now(),
+            ),
+          ),
+    );
+    await settle(tester);
+    expect(find.text('1 payment needs a look'), findsOneWidget);
+    await tap(tester, find.text('1 payment needs a look'));
+    expect(find.byType(SyncScreen), findsOneWidget);
+    await finish(tester);
+  });
+
   testWidgets('a tap on a card shows its details, with Edit and Delete', (tester) async {
     await show(tester, const Scaffold(body: RecordsScreen()));
     await tap(tester, find.text('Ahmed'));
     expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Income')), findsOneWidget);
-    for (final line in ['Wallet: NayaPay', 'Category: Income', 'Name: Ahmed', 'Source: Notification']) {
+    for (final line in ['Wallet: NayaPay', 'Category: Other income', 'Name: Ahmed', 'Source: Notification']) {
       expect(find.text(line), findsOneWidget, reason: line);
     }
     expect(find.text('Rs. 500 received from AHMED. TID 998877'), findsOneWidget);

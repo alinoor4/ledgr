@@ -8,6 +8,7 @@ import '../theme/app_colors.dart';
 import '../widgets.dart';
 import 'edit.dart';
 import 'search.dart';
+import 'sync.dart';
 
 /// The Records tab, laid out as MyMoney's: the month between its arrows with the filter at the right, the month's
 /// expense, income and total, then its transactions by day. The balance and budget cards over the list are a
@@ -25,42 +26,87 @@ class _RecordsScreenState extends State<RecordsScreen> {
   @override
   Widget build(BuildContext context) {
     final (from, to) = monthRange(_month);
-    return Live(
-      () => db.watchPrefs(),
-      (context, prefs) => Live(
-        key: ValueKey(_month), // Live opens its stream once, so a new month needs a new Live
-        () => db.watchTx(from: from, to: to),
-        (context, rows) => ListView(
-          physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 96), // room for the + button over the last row
-          children: [
-            MonthBar(
-              _month,
-              (m) => setState(() => _month = m),
-              action: IconButton(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchScreen())),
-                icon: const Icon(Icons.tune),
-                tooltip: 'Filter records',
-              ),
-            ),
-            _Totals(monthSum(rows)),
-            if (prefs.summary) ...[const SizedBox(height: 12), BalanceHero(_month), _BudgetCard(_month)],
-            if (rows.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: EmptyState(
-                  Icons.receipt_long,
-                  'Nothing recorded in ${DateFormat.MMMM().format(_month)}.\n'
-                  'Pull down to read new bank messages.',
+    return Stack(
+      children: [
+        Live(
+          () => db.watchPrefs(),
+          (context, prefs) => Live(
+            key: ValueKey(_month), // Live opens its stream once, so a new month needs a new Live
+            () => db.watchTx(from: from, to: to),
+            (context, rows) => ListView(
+              physics: const AlwaysScrollableScrollPhysics(), // so a short list can still be pulled to sync
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 96), // room for the + button over the last row
+              children: [
+                MonthBar(
+                  _month,
+                  (m) => setState(() => _month = m),
+                  action: IconButton(
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchScreen())),
+                    icon: const Icon(Icons.tune),
+                    tooltip: 'Filter records',
+                  ),
                 ),
-              )
-            else
-              ...dayRows(pairTransfers(rows)),
-          ],
+                _Totals(monthSum(rows)),
+                if (prefs.summary) ...[const SizedBox(height: 12), BalanceHero(_month), _BudgetCard(_month)],
+                if (rows.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: EmptyState(
+                      Icons.receipt_long,
+                      'Nothing recorded in ${DateFormat.MMMM().format(_month)}.\n'
+                      'Pull down to read new bank messages.',
+                    ),
+                  )
+                else
+                  ...dayRows(pairTransfers(rows)),
+              ],
+            ),
+          ),
+        ),
+        // over the list, left of the + button, above the tab bar
+        const Positioned(left: 16, right: 88, bottom: 16, child: _NeedsALook()),
+      ],
+    );
+  }
+}
+
+/// The messages waiting in Sync's Needs a look, as a notification floating over Records; a tap opens Sync.
+class _NeedsALook extends StatelessWidget {
+  const _NeedsALook();
+
+  @override
+  Widget build(BuildContext context) => Live(() => db.watchReview(), (context, items) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final n = items.length;
+    return Material(
+      color: AppColors.accent,
+      elevation: 6,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SyncScreen())),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                const Icon(Icons.notifications_active_outlined, color: Colors.white),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    n == 1 ? '1 payment needs a look' : '$n payments need a look',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const Icon(Icons.chevron_right, color: Colors.white),
+              ],
+            ),
+          ),
         ),
       ),
     );
-  }
+  });
 }
 
 /// What [rows] (a month's) add up to as db.watchTotals counts it: Transfers and the like left out. Records works it

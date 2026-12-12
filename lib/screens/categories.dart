@@ -270,21 +270,23 @@ class _CategoryFormState extends State<_CategoryForm> {
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
                   for (final key in categoryStyles.keys)
-                    IconButton(
-                      tooltip: key.replaceAll('_', ' '),
-                      isSelected: key == _icon,
-                      onPressed: () => setState(() => _icon = key),
-                      style: IconButton.styleFrom(
-                        shape: CircleBorder(
-                          side: BorderSide(color: key == _icon ? AppColors.accent : Colors.transparent, width: 2),
+                    // the type's own icons, and the one the category has
+                    if (key == _icon || sharedIcons.contains(key) || incomeIcons.contains(key) == (_type == 'income'))
+                      IconButton(
+                        tooltip: key.replaceAll('_', ' '),
+                        isSelected: key == _icon,
+                        onPressed: () => setState(() => _icon = key),
+                        style: IconButton.styleFrom(
+                          shape: CircleBorder(
+                            side: BorderSide(color: key == _icon ? AppColors.accent : Colors.transparent, width: 2),
+                          ),
+                        ),
+                        // The disc wants a Category and reads only its icon key.
+                        icon: CategoryDisc(
+                          Category(id: 0, name: key, icon: key, excludeFromTotals: false, type: 'expense'),
+                          size: 36,
                         ),
                       ),
-                      // The disc wants a Category and reads only its icon key.
-                      icon: CategoryDisc(
-                        Category(id: 0, name: key, icon: key, excludeFromTotals: false, type: 'expense'),
-                        size: 36,
-                      ),
-                    ),
                 ],
               ),
             ],

@@ -73,7 +73,7 @@ void main() {
       final careem = rows.firstWhere((r) => r.tx.direction == 'debit');
       expect((careem.tx.amountMinor, careem.tx.counterparty, careem.category.name), (35000, 'Careem', 'Transport'));
       expect((careem.tx.source, careem.tx.rawText, careem.tx.occurredAt), ('sms', _careem, _noon));
-      expect(rows.firstWhere((r) => r.tx.direction == 'credit').category.name, 'Income');
+      expect(rows.firstWhere((r) => r.tx.direction == 'credit').category.name, 'Other income');
     });
 
     test('promos are dropped, a dollar spend waits in review, and nothing is stored twice', () async {
@@ -420,7 +420,7 @@ void main() {
       ]);
       expect(
         (await d.watchTx().first).map((r) => r.category.name),
-        unorderedEquals(['Other', 'Income', 'Other', 'Income', 'Other', 'Income']),
+        unorderedEquals(['Other', 'Other income', 'Other', 'Other income', 'Other', 'Other income']),
       );
       expect(await d.select(d.merchantCategories).get(), isEmpty);
       expect(pairTransfers(await d.watchTx().first).map((i) => i.$2), everyElement(isNull)); // six rows shown
@@ -503,7 +503,10 @@ void main() {
         _push(naya, 2, received, paid.add(const Duration(seconds: 16))),
       ]);
       await deleteTransfer(d, (await d.select(d.transactions).get()).first);
-      expect((await d.watchTx().first).map((r) => r.category.name), ['Income', 'Other']); // not Transfers by the name
+      expect((await d.watchTx().first).map((r) => r.category.name), [
+        'Other income',
+        'Other',
+      ]); // not Transfers by the name
       expect(await d.select(d.transactions).get(), hasLength(2));
     });
 
@@ -517,36 +520,50 @@ void main() {
       expect(await d.select(d.transactions).get(), hasLength(2));
     });
 
-    test('deleting a wallet deletes its rows and its transfers whole; a text on the other side stays, filed again', () async {
-      await d.addWallet('Savings', 'savings', 100000);
-      final savings = (await d.select(d.wallets).get()).singleWhere((w) => w.name == 'Savings');
-      final food = (await d.select(d.categories).get()).singleWhere((c) => c.name == 'Food').id;
-      await d.into(d.transactions).insert(
-        TransactionsCompanion.insert(
-          walletId: savings.id,
-          direction: 'debit',
-          amountMinor: 2500,
-          categoryId: food,
-          occurredAt: paid,
-          source: 'manual',
-        ),
-      );
-      await saveTransfer(d, fromId: 1, toId: savings.id, minor: 50000, at: paid); // typed in: Cash → Savings
-      await importMessages(d, [meezanOut(1, '700.00', 'SOMEONE ELSE', 481300)]); // makes Meezan; money out of it
-      final text = (await d.select(d.transactions).get()).singleWhere((t) => t.source == 'sms');
-      await saveTransfer(d, fromId: text.walletId, toId: savings.id, minor: text.amountMinor, at: text.occurredAt, row: text);
-      await d.into(d.senders).insert(SendersCompanion.insert(address: '0300111', walletId: Value(savings.id)));
-      expect(await d.watchTx(walletId: savings.id).first, hasLength(3)); // its own debit and the two transfers in
+    test(
+      'deleting a wallet deletes its rows and its transfers whole; a text on the other side stays, filed again',
+      () async {
+        await d.addWallet('Savings', 'savings', 100000);
+        final savings = (await d.select(d.wallets).get()).singleWhere((w) => w.name == 'Savings');
+        final food = (await d.select(d.categories).get()).singleWhere((c) => c.name == 'Food').id;
+        await d
+            .into(d.transactions)
+            .insert(
+              TransactionsCompanion.insert(
+                walletId: savings.id,
+                direction: 'debit',
+                amountMinor: 2500,
+                categoryId: food,
+                occurredAt: paid,
+                source: 'manual',
+              ),
+            );
+        await saveTransfer(d, fromId: 1, toId: savings.id, minor: 50000, at: paid); // typed in: Cash → Savings
+        await importMessages(d, [meezanOut(1, '700.00', 'SOMEONE ELSE', 481300)]); // makes Meezan; money out of it
+        final text = (await d.select(d.transactions).get()).singleWhere((t) => t.source == 'sms');
+        await saveTransfer(
+          d,
+          fromId: text.walletId,
+          toId: savings.id,
+          minor: text.amountMinor,
+          at: text.occurredAt,
+          row: text,
+        );
+        await d.into(d.senders).insert(SendersCompanion.insert(address: '0300111', walletId: Value(savings.id)));
+        expect(await d.watchTx(walletId: savings.id).first, hasLength(3)); // its own debit and the two transfers in
 
-      await deleteWallet(d, savings);
+        await deleteWallet(d, savings);
 
-      expect((await d.select(d.wallets).get()).map((w) => w.name), ['Cash', 'Meezan']);
-      // Cash got its 500.00 back, and Meezan's text is a payment again, as its import filed it.
-      expect((await d.watchTx().first).map((r) => (r.wallet.name, r.tx.source, r.category.name)), [('Meezan', 'sms', 'Other')]);
-      expect((await d.watchBalances().first).first.balance, 0);
-      expect(await d.select(d.senders).get(), isEmpty); // forgotten, not ignored
-      expect(pairTransfers(await d.watchTx().first), hasLength(1));
-    });
+        expect((await d.select(d.wallets).get()).map((w) => w.name), ['Cash', 'Meezan']);
+        // Cash got its 500.00 back, and Meezan's text is a payment again, as its import filed it.
+        expect((await d.watchTx().first).map((r) => (r.wallet.name, r.tx.source, r.category.name)), [
+          ('Meezan', 'sms', 'Other'),
+        ]);
+        expect((await d.watchBalances().first).first.balance, 0);
+        expect(await d.select(d.senders).get(), isEmpty); // forgotten, not ignored
+        expect(pairTransfers(await d.watchTx().first), hasLength(1));
+      },
+    );
 
     test('Cash and a wallet a message provider fills are not deleted', () async {
       await importMessages(d, [meezanOut(1, '700.00', 'SOMEONE ELSE', 481300)]);

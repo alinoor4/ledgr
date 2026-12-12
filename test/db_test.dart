@@ -40,7 +40,7 @@ void main() {
     expect(await d.customSelect('PRAGMA cipher_version').get(), isNotEmpty);
   });
 
-  test('seeds the eight categories and the Cash wallet', () async {
+  test('seeds the categories and the Cash wallet; Income is a type, with categories of its own', () async {
     final cats = await d.select(d.categories).get();
     expect(cats.map((c) => c.name), [
       'Food',
@@ -49,8 +49,15 @@ void main() {
       'Shopping',
       'Mobile',
       'Transfers',
-      'Income',
       'Other',
+      'Salary',
+      'Business',
+      'Freelance',
+      'Gifts',
+      'Refunds',
+      'Rental',
+      'Profit',
+      'Other income',
     ]);
     expect(cats.singleWhere((c) => c.excludeFromTotals).name, 'Transfers');
     expect((await d.select(d.wallets).get()).single.name, 'Cash');
@@ -63,28 +70,29 @@ void main() {
         'Shopping': 'expense',
         'Mobile': 'expense',
         'Transfers': 'both',
-        'Income': 'income',
         'Other': 'expense',
+        for (final n in ['Salary', 'Business', 'Freelance', 'Gifts', 'Refunds', 'Rental', 'Profit', 'Other income'])
+          n: 'income',
       },
     );
   });
 
   test('a category is offered for the direction its type names; Transfers for both', () async {
-    await d.addCategory('Salary', 'work', type: 'income');
+    await d.addCategory('Bonus', 'work', type: 'income');
     await d.addCategory('Rent', 'home'); // expense unless said otherwise
     final offered = {
       for (final c in await d.select(d.categories).get())
         c.name: (fitsDirection(c, 'debit'), fitsDirection(c, 'credit')),
     };
     expect(offered['Food'], (true, false));
-    expect(offered['Income'], (false, true));
-    expect(offered['Salary'], (false, true));
+    expect(offered['Other income'], (false, true));
+    expect(offered['Bonus'], (false, true));
     expect(offered['Rent'], (true, false));
     expect(offered['Transfers'], (true, true));
   });
 
   test('balance counts transfers, totals do not', () async {
-    await add('credit', 200000, 'Income');
+    await add('credit', 200000, 'Other income');
     await add('debit', 50050, 'Food');
     await add('debit', 30000, 'Transfers');
 
@@ -132,7 +140,7 @@ void main() {
             walletId: 1,
             direction: 'credit',
             amountMinor: 900,
-            categoryId: await categoryId('Income'),
+            categoryId: await categoryId('Other income'),
             occurredAt: DateTime(2026, 12, 6),
             source: 'manual',
           ),
@@ -140,7 +148,7 @@ void main() {
     final rows = await d.watchTx().first;
     expect(
       [for (final r in rows) (r.tx.amountMinor, r.category.name, r.wallet.name)],
-      [(900, 'Income', 'Cash'), (100, 'Food', 'Cash')],
+      [(900, 'Other income', 'Cash'), (100, 'Food', 'Cash')],
     );
   });
 
@@ -154,7 +162,7 @@ void main() {
   });
 
   test('a balance is what the wallet\'s latest message quoted; Cash adds up; any other wallet has none yet', () async {
-    await add('credit', 200000, 'Income');
+    await add('credit', 200000, 'Other income');
     await add('debit', 50050, 'Food');
     final meezan = await d
         .into(d.wallets)
@@ -191,7 +199,7 @@ void main() {
               source: 'manual',
             ),
           );
-      await into('credit', 20000, 'Income');
+      await into('credit', 20000, 'Other income');
       await into('debit', 5000, 'Food');
       await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'Friend')); // a sender's wallet: no provider
 
@@ -354,7 +362,7 @@ void main() {
         'PRAGMA user_version = 1',
       ]);
 
-      expect(await userVersion(old), 4);
+      expect(await userVersion(old), 5);
       expect(
         (await old.select(old.wallets).get()).map(
           (w) => (w.name, w.provider, w.openingBalanceMinor, w.lastBalanceMinor, w.icon),
@@ -363,7 +371,7 @@ void main() {
       );
       expect((await old.select(old.transactions).get()).single.amountMinor, 250);
       expect((await old.select(old.settings).get()).single.value, '1796000000000');
-      expect((await old.select(old.categories).get()).single.type, 'expense');
+      expect((await old.select(old.categories).get()).firstWhere((c) => c.name == 'Other').type, 'expense');
       // Cash still adds up (its 50.00 opening less the 2.50 debit) and Meezan still shows its quote.
       expect([for (final b in await old.watchBalances().first) b.balance], [4750, 777700]);
 
@@ -398,11 +406,15 @@ void main() {
       'PRAGMA user_version = 2',
     ]);
 
-    expect(await userVersion(old), 4);
+    expect(await userVersion(old), 5);
+    final types = {for (final c in await old.select(old.categories).get()) c.name: c.type};
+    expect(types.containsKey('Income'), isFalse); // Other income now (version 5)
     expect(
-      {for (final c in await old.select(old.categories).get()) c.name: c.type},
       {
-        'Food': 'expense', 'Transfers': 'both', 'Income': 'income', 'Other': 'expense',
+        for (final n in ['Food', 'Transfers', 'Other income', 'Other', 'Salary', 'Gifts', 'Rent']) n: types[n],
+      },
+      {
+        'Food': 'expense', 'Transfers': 'both', 'Other income': 'income', 'Other': 'expense',
         'Salary': 'income', // only ever took money in
         'Gifts': 'expense', // both ways, so the default
         'Rent': 'expense', // no history, so the default
@@ -448,7 +460,7 @@ void main() {
       }
 
       final old = opened([...v3Tables, ...v3Rows, 'PRAGMA user_version = 3']);
-      expect(await userVersion(old), 4);
+      expect(await userVersion(old), 5);
       final wallets = await old.select(old.wallets).get();
       expect(
         [for (final w in wallets) (w.name, w.icon, w.type, w.creditLimitMinor, w.notes, w.includeInNet)],
@@ -466,6 +478,27 @@ void main() {
       expect((await tables(old))['wallets'], fresh['wallets']); // the upgraded table is a new ledger's
     },
   );
+
+  test('version 5: Income becomes Other income with its rows, and the income categories are added once', () async {
+    final old = opened([
+      ...v3Tables,
+      ...v3Rows,
+      "INSERT INTO categories (name, icon, type) VALUES ('gifts', 'card_giftcard', 'expense')", // the user's own
+      'PRAGMA user_version = 3',
+    ]);
+    final cats = {for (final c in await old.select(old.categories).get()) c.name: (c.id, c.type, c.icon)};
+    expect(cats['Other income'], (2, 'income', 'category')); // the old Income: same id, so its rows stay
+    expect(cats.containsKey('Income'), isFalse);
+    expect(cats['gifts'], (3, 'expense', 'card_giftcard')); // kept as theirs: no second Gifts
+    expect(cats.containsKey('Gifts'), isFalse);
+    expect((await old.select(old.transactions).get()).last.categoryId, 2);
+    // the rest is a new ledger's, by name and type
+    final fresh = {for (final c in await d.select(d.categories).get()) c.name: c.type};
+    expect({for (final e in cats.entries) e.key: e.value.$2}..remove('gifts'), {...fresh}..remove('Gifts'));
+    expect(fresh.containsKey('Income'), isFalse);
+    await old.seedIncomeCategories(); // again: nothing changes
+    expect((await old.select(old.categories).get()).length, cats.length);
+  });
 
   test('a backup LEDGR 3 wrote restores into version 4 as that ledger upgraded in place', () async {
     final tmp = Directory.systemTemp.createTempSync('ledgr_v3_backup');
@@ -524,7 +557,7 @@ void main() {
     };
     expect(totals['Food'], (1500, 200));
     expect(totals['Bills'], (0, 0));
-    expect(totals, hasLength(8)); // every category is listed, used or not
+    expect(totals, hasLength(15)); // every category is listed, used or not
   });
 
   test('a budget is set, replaced and cleared for one month; its row shows that month\'s spending and skips Transfers and Income', () async {
@@ -533,7 +566,7 @@ void main() {
     await add('credit', 200, 'Food'); // money in is not spending
     await add('debit', 700, 'Bills', at: DateTime(2026, 11, 30)); // last month
     await add('debit', 9000, 'Transfers');
-    await d.addCategory('Salary', 'work', type: 'income'); // an income category of the user's own gets no limit either
+    await d.addCategory('Bonus', 'work', type: 'income'); // an income category of the user's own gets no limit either
     Future<Map<String, (int?, int)>> rows([DateTime? from]) async => {
       for (final r
           in await d.watchBudgetRows(from ?? _from, DateTime((from ?? _from).year, (from ?? _from).month + 1)).first)
@@ -559,8 +592,8 @@ void main() {
   });
 
   test('deleting an income category files its money in under Income and its money out under Other', () async {
-    await d.addCategory('Salary', 'work', type: 'income');
-    final salary = await categoryId('Salary');
+    await d.addCategory('Bonus', 'work', type: 'income');
+    final salary = await categoryId('Bonus');
     Future<void> into(String direction, int minor) => d
         .into(d.transactions)
         .insert(
@@ -583,11 +616,11 @@ void main() {
     final rows = await d.select(d.transactions).get();
     expect(
       {for (final t in rows) t.direction: t.categoryId},
-      {'credit': await categoryId('Income'), 'debit': await categoryId('Other')},
+      {'credit': await categoryId('Other income'), 'debit': await categoryId('Other')},
     );
     expect(
       (await d.select(d.merchantCategories).get()).single.categoryId,
-      await categoryId('Income'),
+      await categoryId('Other income'),
     ); // an income category's merchants
   });
 
@@ -603,7 +636,7 @@ void main() {
   test('the monthly series runs oldest first, keeps empty months and leaves out transfers and other months', () async {
     await add('debit', 100, 'Food', at: DateTime(2026, 9, 30, 23, 59)); // before the window
     await add('debit', 200, 'Food', at: DateTime(2026, 10)); // the window's first instant
-    await add('credit', 900, 'Income', at: DateTime(2026, 12, 6));
+    await add('credit', 900, 'Other income', at: DateTime(2026, 12, 6));
     await add('debit', 50, 'Food', at: DateTime(2026, 12, 6));
     await add('debit', 30000, 'Transfers', at: DateTime(2026, 12, 6));
     final series = await d.watchMonthly(DateTime(2026, 12, 15), 3).first;

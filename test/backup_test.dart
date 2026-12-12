@@ -66,7 +66,7 @@ void main() {
   /// A row in every table, with a wallet and a category of the user's own.
   Future<void> fill() async {
     await d.addWallet('Savings', 'savings', 50000); // id 2
-    await d.addCategory('Gifts', 'redeem'); // id 9
+    await d.addCategory('Hobbies', 'redeem'); // id 16
     for (final (wallet, minor, at) in [(1, 25000, DateTime(2026, 12, 1, 9)), (2, 90000, DateTime(2026, 12, 5, 9))]) {
       await d
           .into(d.transactions)
@@ -75,7 +75,7 @@ void main() {
               walletId: wallet,
               direction: 'debit',
               amountMinor: minor,
-              categoryId: 9,
+              categoryId: 16,
               occurredAt: at,
               source: 'manual',
             ),
@@ -92,8 +92,8 @@ void main() {
             receivedAt: DateTime(2026, 12, 2),
           ),
         );
-    await d.into(d.merchantCategories).insert(MerchantCategoriesCompanion.insert(merchant: 'cafe', categoryId: 9));
-    await d.setBudget(9, DateTime(2026, 12), 100000);
+    await d.into(d.merchantCategories).insert(MerchantCategoriesCompanion.insert(merchant: 'cafe', categoryId: 16));
+    await d.setBudget(16, DateTime(2026, 12), 100000);
     await d.setLockOn(false);
     await d.into(d.senders).insert(SendersCompanion.insert(address: '8025', walletId: const Value(2)));
     await d.into(d.settings).insert(SettingsCompanion.insert(key: 'smsCursor', value: '1700000000000'));
@@ -184,7 +184,7 @@ void main() {
       await fill();
       await backupTo(d, path, passphrase);
       await d.customStatement('PRAGMA foreign_keys = OFF');
-      await sql('torn', ['DELETE FROM torn.categories WHERE id = 9']);
+      await sql('torn', ['DELETE FROM torn.categories WHERE id = 16']);
       await d.customStatement('PRAGMA foreign_keys = ON');
       final now = await dump();
 
@@ -228,13 +228,13 @@ void main() {
       expect(await other.select(other.transactions).get(), await d.select(d.transactions).get());
 
       await d.customStatement('PRAGMA foreign_keys = OFF');
-      await sql('torn', ['DELETE FROM torn.categories WHERE id = 9']);
+      await sql('torn', ['DELETE FROM torn.categories WHERE id = 16']);
       await expectLater(restoreBackup(other, path, passphrase), backupError(says: 'damaged'));
-      expect(await other.select(other.categories).get(), hasLength(9));
+      expect(await other.select(other.categories).get(), hasLength(16));
 
       await other.resetAll();
       expect(await other.select(other.transactions).get(), isEmpty);
-      expect(await other.select(other.categories).get(), hasLength(8));
+      expect(await other.select(other.categories).get(), hasLength(15));
     });
 
     test('a reset that cannot rewrite the file afterwards has still happened', () async {

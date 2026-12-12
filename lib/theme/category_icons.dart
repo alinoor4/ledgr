@@ -41,7 +41,20 @@ const categoryStyles = <String, ({IconData icon, Color color})>{
   'volunteer_activism': (icon: Icons.volunteer_activism, color: Color(0xFFBE185D)),
   'local_pharmacy': (icon: Icons.local_pharmacy, color: Color(0xFFDC2626)),
   'build': (icon: Icons.build, color: Color(0xFF78716C)),
+  // Income's (incomeIcons)
+  'storefront': (icon: Icons.storefront, color: Color(0xFF0D9488)),
+  'laptop_mac': (icon: Icons.laptop_mac, color: Color(0xFF4F46E5)),
+  'replay': (icon: Icons.replay, color: Color(0xFF0EA5E9)),
+  'apartment': (icon: Icons.apartment, color: Color(0xFFB45309)),
+  'trending_up': (icon: Icons.trending_up, color: Color(0xFF16A34A)),
+  'sell': (icon: Icons.sell, color: Color(0xFFDB2777)),
+  'emoji_events': (icon: Icons.emoji_events, color: Color(0xFFEAB308)),
 };
+
+/// The icons the category form offers an income category; an expense one gets the rest. The ones in [sharedIcons]
+/// suit both.
+const incomeIcons = {'work', 'storefront', 'laptop_mac', 'replay', 'apartment', 'trending_up', 'sell', 'emoji_events'};
+const sharedIcons = {'card_giftcard', 'savings', 'category'};
 
 /// Wallet tile colour per provider key (`wallets.provider`); M2 adds JazzCash and the rest.
 const walletColors = <String, Color>{'cash': Color(0xFF22A06B)};

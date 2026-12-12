@@ -193,7 +193,10 @@ final providers = [
 
 /// The apps whose notifications LEDGR reads, as the screens name them: "NayaPay, JazzCash, … and Standard Chartered".
 final notifAppNames = () {
-  final names = {for (final p in providers) if (p.channel == 'notif') p.name}.toList();
+  final names = {
+    for (final p in providers)
+      if (p.channel == 'notif') p.name,
+  }.toList();
   return '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
 }();
 

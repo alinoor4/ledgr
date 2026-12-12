@@ -436,7 +436,7 @@ Future<void> deleteTransfer(AppDatabase db, Tx row) => db.transaction(() async {
       await (db.delete(db.transactions)..where((o) => o.id.equals(t.id))).go();
     } else {
       final name = categoryName(t.direction, t.counterparty, merchants);
-      final back = name != 'Transfers' ? name : (t.direction == 'debit' ? 'Other' : 'Income');
+      final back = name != 'Transfers' ? name : (t.direction == 'debit' ? 'Other' : 'Other income');
       await db.update(db.transactions).replace(t.copyWith(categoryId: ids[back] ?? ids['Other']!));
     }
   }

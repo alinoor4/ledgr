@@ -134,11 +134,19 @@ const _seedCategories = [
   ('Shopping', 'shopping_bag', false, 'expense'),
   ('Mobile', 'smartphone', false, 'expense'),
   ('Transfers', 'swap_horiz', true, 'both'),
-  ('Income', 'work', false, 'income'),
   ('Other', 'category', false, 'expense'),
+  // Income is a type, like Expense and Transfer, not a category (schema 5): these are its categories.
+  ('Salary', 'work', false, 'income'),
+  ('Business', 'storefront', false, 'income'),
+  ('Freelance', 'laptop_mac', false, 'income'),
+  ('Gifts', 'card_giftcard', false, 'income'),
+  ('Refunds', 'replay', false, 'income'),
+  ('Rental', 'apartment', false, 'income'),
+  ('Profit', 'trending_up', false, 'income'),
+  ('Other income', 'category', false, 'income'),
 ];
 
-/// One of the eight seeded categories. The categoriser and the add form find Other, Income and the
+/// One of the seeded categories. The categoriser and the add form find Other, Other income and the
 /// rest by name, so these are never renamed or deleted; the user's own categories are free to be.
 bool isSeededCategory(Category c) => _seedCategories.any((s) => s.$1 == c.name);
 
@@ -190,9 +198,10 @@ class AppDatabase extends _$AppDatabase {
 
   // The ledger on the phone is real, so every change from here on is a migration, never a reinstall (plan M6).
   // 2: wallets.icon. 3: categories.type, and budgets per month (budgets.month). 4: a wallet's type, credit limit, notes
-  // and includeInNet. A backup from 3 on restores (backup.dart), so a later version must keep that working too.
+  // and includeInNet. 5: no columns; Income becomes "Other income" and the income categories are seeded
+  // (seedIncomeCategories). A backup from 3 on restores (backup.dart), so a later version must keep that working too.
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -204,16 +213,27 @@ class AppDatabase extends _$AppDatabase {
       if (from < 2) await m.addColumn(wallets, wallets.icon);
       if (from < 3) {
         await m.addColumn(categories, categories.type); // every row starts as 'expense'
-        for (final (name, _, _, type) in _seedCategories) {
+        // the seeds as they were at version 3: today's list holds names (Gifts…) a user's own category may have
+        const v3Seeds = [
+          ('Food', 'expense'),
+          ('Transport', 'expense'),
+          ('Bills', 'expense'),
+          ('Shopping', 'expense'),
+          ('Mobile', 'expense'),
+          ('Transfers', 'both'),
+          ('Income', 'income'),
+          ('Other', 'expense'),
+        ];
+        for (final (name, type) in v3Seeds) {
           await customStatement('UPDATE categories SET type = ? WHERE name = ?', [type, name]);
         }
         // A category of the user's own that only ever took money in is an income one.
         await customStatement(
           '''UPDATE categories SET type = 'income'
-             WHERE name NOT IN (${_seedCategories.map((_) => '?').join(', ')})
+             WHERE name NOT IN (${v3Seeds.map((_) => '?').join(', ')})
                AND EXISTS (SELECT 1 FROM transactions t WHERE t.category_id = categories.id)
                AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.category_id = categories.id AND t.direction = 'debit')''',
-          [for (final s in _seedCategories) s.$1],
+          [for (final s in v3Seeds) s.$1],
         );
         // One limit held for every month; it becomes this month's, and the other months start with none.
         await m.alterTable(
@@ -231,11 +251,28 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(wallets, wallets.notes);
         await m.addColumn(wallets, wallets.includeInNet);
       }
+      if (from < 5) await seedIncomeCategories();
     },
     beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
   );
 
-  /// What a new ledger starts with: the eight categories and the Cash wallet.
+  /// Schema 5's step, also run on a restored older backup: the category Income becomes Other income (its rows and
+  /// merchants stay with it), and the seeded categories the ledger lacks are added. A name the user already has, in
+  /// any case, is kept as theirs.
+  Future<void> seedIncomeCategories() async {
+    // the type too: a ledger from before version 3 was typed by the seeded names, which no longer hold Income
+    await customStatement('''UPDATE categories SET name = 'Other income', icon = 'category', type = 'income'
+         WHERE name = 'Income' AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Other income' COLLATE NOCASE)''');
+    for (final (name, icon, excluded, type) in _seedCategories) {
+      await customStatement(
+        '''INSERT INTO categories (name, icon, exclude_from_totals, type) SELECT ?, ?, ?, ?
+           WHERE NOT EXISTS (SELECT 1 FROM categories WHERE name = ? COLLATE NOCASE)''',
+        [name, icon, excluded ? 1 : 0, type, name],
+      );
+    }
+  }
+
+  /// What a new ledger starts with: the seeded categories and the Cash wallet.
   Future<void> _seed() => batch((b) {
     b.insertAll(categories, [
       for (final (name, icon, excluded, type) in _seedCategories)
@@ -484,7 +521,7 @@ class AppDatabase extends _$AppDatabase {
     )..where((c) => c.id.equals(id))).write(CategoriesCompanion(name: Value(name), icon: Value(icon)));
   }
 
-  /// Deletes one of the user's own categories. Its money out moves to Other and its money in to Income, and its learned
+  /// Deletes one of the user's own categories. Its money out moves to Other and its money in to Other income, and its learned
   /// merchants to whichever of the two suits its type. Its budgets (every month's) are dropped rather than moved:
   /// Other may have one already, and a budget is one row per category and month.
   Future<void> deleteCategory(int id) => transaction(() async {
@@ -495,9 +532,9 @@ class AppDatabase extends _$AppDatabase {
           TransactionsCompanion(categoryId: Value(byName[to]!)),
         );
     await refile('debit', 'Other');
-    await refile('credit', 'Income');
+    await refile('credit', 'Other income');
     await (update(merchantCategories)..where((m) => m.categoryId.equals(id))).write(
-      MerchantCategoriesCompanion(categoryId: Value(byName[gone.type == 'income' ? 'Income' : 'Other']!)),
+      MerchantCategoriesCompanion(categoryId: Value(byName[gone.type == 'income' ? 'Other income' : 'Other']!)),
     );
     await (delete(budgets)..where((b) => b.categoryId.equals(id))).go();
     await (delete(categories)..where((c) => c.id.equals(id))).go();

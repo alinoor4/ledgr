@@ -217,15 +217,15 @@ void main() {
 
     await add('Rent'); // from Expense, the first tab
     await page(tester, 'Income');
-    await add('Salary');
-    expect(find.text('Salary'), findsOneWidget);
+    await add('Pension');
+    expect(find.text('Pension'), findsOneWidget);
     await add('Bonus', type: 'Expense'); // from Income, switched in the form
     expect(find.text('Expense categories'), findsOneWidget);
     expect(find.text('Bonus'), findsOneWidget);
     final rows = await tester.runAsync(() => d.select(d.categories).get());
     expect(
-      {for (final c in rows!.skip(8)) c.name: c.type},
-      {'Rent': 'expense', 'Salary': 'income', 'Bonus': 'expense'},
+      {for (final c in rows!.skip(15)) c.name: c.type}, // after the seeded ones
+      {'Rent': 'expense', 'Pension': 'income', 'Bonus': 'expense'},
     );
     await finish(tester);
   });
@@ -235,7 +235,6 @@ void main() {
   ) async {
     await show(tester, const CategoriesScreen(), () async {
       await d.addCategory('Rent', 'home');
-      await d.addCategory('Salary', 'work', type: 'income');
     });
     void inOrder(List<Finder> rows) {
       final ys = [for (final f in rows) tester.getTopLeft(f).dy];
@@ -252,7 +251,7 @@ void main() {
 
     await page(tester, 'Income');
     // 'Income' is the tab's pill too, above the list.
-    inOrder([find.text('Income').last, find.text('Salary'), find.text('Learned merchants')]);
+    inOrder([find.text('Income').last, find.text('Salary'), find.text('Business'), find.text('Other income')]);
     expect(find.text('Transfers'), findsNothing);
     expect(find.text('Rent'), findsNothing);
     expect(find.text('Food'), findsNothing);
@@ -296,7 +295,7 @@ void main() {
         await spend('Bills', 25000);
         await spend('Transfers', 90000);
         await spend('Shopping', 50000, at: DateTime(now.year, now.month - 1, 15)); // last month
-        await spend('Income', 200000, credit: true);
+        await spend('Other income', 200000, credit: true);
       });
       expect(find.text('Rs 1,000.00'), findsOneWidget); // the total
       expect(find.text('Food'), findsNWidgets(2)); // in the donut's legend and in its row
@@ -381,7 +380,7 @@ void main() {
       await show(tester, const AnalysisScreen(), () async {
         await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay'));
         await spend('Food', 75000);
-        await spend('Income', 200000, credit: true);
+        await spend('Other income', 200000, credit: true);
       });
       await page(tester, 'Net flow');
       expect(find.text('+Rs 1,250.00'), findsOneWidget);
@@ -534,20 +533,18 @@ void main() {
       return [for (final (v, _) in pills.items) !pills.disabled.contains(v)];
     }
 
-    testWidgets('the keypad works a sum out, and a transfer needs both wallets', (tester) async {
+    testWidgets('the keypad types the amount, and a transfer needs both wallets', (tester) async {
       await show(tester, opener(() => const EditScreen()), () async {
         await d.into(d.wallets).insert(WalletsCompanion.insert(name: 'NayaPay'));
       });
       await tester.tap(find.text('OPEN'));
       await settle(tester);
-      for (final k in ['4', '5', '0', '+', '−', '5', '0']) {
-        await tester.tap(find.text(k));
+      for (final k in ['0', '4', '0', '0', '.']) {
+        await tester.tap(find.text(k).last); // the key, not the amount over the keypad
         await tester.pump();
       }
-      expect(find.text('450−50'), findsOneWidget); // the second operator replaced the first
-      await tester.tap(find.text('='));
-      await tester.pump();
-      expect(find.text('400'), findsOneWidget);
+      expect(find.text('400.'), findsOneWidget); // a leading 0 is replaced; "400." saves as 400
+      expect(find.text('+'), findsNothing); // no operators
 
       await tester.tap(find.text('Transfer'));
       await tester.pump();
@@ -634,7 +631,6 @@ void main() {
     ) async {
       await show(tester, opener(() => const EditScreen()), () async {
         await d.addCategory('Rent', 'home');
-        await d.addCategory('Salary', 'work', type: 'income');
       });
       await tester.tap(find.text('OPEN'));
       await settle(tester);
@@ -648,8 +644,17 @@ void main() {
       expect(await offered(tester), ['Food', 'Transport', 'Bills', 'Shopping', 'Mobile', 'Other', 'Rent']);
 
       await type('Income');
-      expect(chosen(tester), 'Income');
-      expect(await offered(tester), ['Income', 'Salary']);
+      expect(chosen(tester), 'Other income');
+      expect(await offered(tester), [
+        'Salary',
+        'Business',
+        'Freelance',
+        'Gifts',
+        'Refunds',
+        'Rental',
+        'Profit',
+        'Other income',
+      ]);
 
       await tester.tap(find.byType(OutlinedButton).at(1)); // pick Salary
       await settle(tester);
@@ -671,12 +676,12 @@ void main() {
       await settle(tester);
       await tester.tap(find.text('Add new category'));
       await settle(tester);
-      await tester.enterText(find.byType(TextField), 'Freelance');
+      await tester.enterText(find.byType(TextField), 'Tutoring');
       await tester.tap(find.text('Save'));
       await settle(tester);
-      expect(chosen(tester), 'Freelance');
+      expect(chosen(tester), 'Tutoring');
       final added = (await tester.runAsync(() => d.select(d.categories).get()))!.last;
-      expect((added.name, added.type), ('Freelance', 'income'));
+      expect((added.name, added.type), ('Tutoring', 'income'));
       await finish(tester);
     });
 
@@ -689,7 +694,17 @@ void main() {
       await tester.tap(find.text('OPEN'));
       await settle(tester);
       expect(chosen(tester), 'Other');
-      expect(await offered(tester), ['Income', 'Other']);
+      expect(await offered(tester), [
+        'Other',
+        'Salary',
+        'Business',
+        'Freelance',
+        'Gifts',
+        'Refunds',
+        'Rental',
+        'Profit',
+        'Other income',
+      ]);
 
       await tester.tap(find.text('Save'));
       await settle(tester);
@@ -851,7 +866,7 @@ void main() {
     ) async {
       await show(tester, const WalletsScreen(), () async {
         await d.addWallet('Savings', 'savings', 100000);
-        await entry(2, 'credit', 25000, 'Income');
+        await entry(2, 'credit', 25000, 'Other income');
         await entry(2, 'debit', 5000, 'Food');
         await entry(2, 'debit', 99900, 'Transfers');
         await entry(2, 'debit', 7000, 'Food', at: DateTime(DateTime.now().year, DateTime.now().month - 1, 15));
@@ -904,7 +919,7 @@ void main() {
     testWidgets('Delete says how many transactions go with the wallet, and asks first', (tester) async {
       await show(tester, const WalletsScreen(), () async {
         await d.addWallet('Savings', 'savings', 0);
-        await entry(2, 'credit', 25000, 'Income');
+        await entry(2, 'credit', 25000, 'Other income');
         await entry(2, 'debit', 5000, 'Food');
       });
       Future<void> ask() async {
